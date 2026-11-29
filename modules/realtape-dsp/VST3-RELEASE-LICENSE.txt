@@ -1,0 +1,1 @@
+These first-party sources are provided under GNU GPL version 3 for the corresponding VST3 release. You may copy, modify and redistribute this VST3 release and its corresponding first-party source under GPL-3.0-only. Third-party code keeps its included licenses and notices. No warranty. See COPYING. This grant does not change licensing of separately distributed non-VST3 formats.

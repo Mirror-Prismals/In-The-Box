@@ -1,0 +1,16 @@
+pub const WIDTH: f32 = 1040.;
+pub const FRAME_MARGIN: f32 = 7.;
+pub const WELL_X: f32 = 24.;
+pub const WELL_Y: f32 = 19.;
+pub const WELL_WIDTH: f32 = WIDTH - 2. * WELL_X;
+pub const WELL_BEVEL: f32 = 3.;
+pub const HEADER_Y: f32 = 12.;
+pub const TOOLBAR_Y: f32 = WELL_Y + 7.;
+pub const CONTENT_X: f32 = WELL_X + WELL_BEVEL + 1.;
+pub const CONTENT_Y: f32 = WELL_Y + 14.;
+pub const CONTENT_WIDTH: f32 = WELL_WIDTH - 2. * (CONTENT_X - WELL_X);
+pub const FOOTER_HEIGHT: f32 = 15.;
+pub const EMPTY_CONTENT_HEIGHT: f32 = 300.;
+pub const BAKED_LOADED_HEIGHT: f32 = 900.;
+pub const ADD_WIDTH: f32 = 232.;
+pub const ADD_HEIGHT: f32 = 50.;

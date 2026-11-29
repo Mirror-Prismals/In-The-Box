@@ -1,0 +1,3 @@
+objc-0.2.7
+
+https://raw.githubusercontent.com/madsmtm/objc2/858f92f7c11deb4cd95fe8c8b58ff8e1a6758f5e/LICENSE.txt

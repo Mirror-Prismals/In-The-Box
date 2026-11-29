@@ -1,0 +1,48 @@
+[package]
+name = "egui-baseview"
+version = "0.7.0"
+authors = ["Billy Messenger <60663878+BillyDM@users.noreply.github.com>"]
+description = "A baseview backend for egui"
+documentation = "https://docs.rs/egui-baseview"
+keywords = ["gui", "ui", "graphics", "interface", "widgets"]
+categories = ["gui"]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/BillyDM/egui-baseview"
+readme = "README.md"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[features]
+default = ["opengl", "default_fonts", "tracing"]
+default_fonts = ["egui/default_fonts"]
+opengl = ["dep:egui_glow", "baseview/opengl"]
+wgpu = ["dep:egui-wgpu", "dep:raw-window-handle-06", "dep:pollster", "dep:wgpu"]
+## Enable parallel tessellation using [`rayon`](https://docs.rs/rayon).
+##
+## This can help performance for graphics-intense applications.
+rayon = ["egui/rayon"]
+## Enables a temporary workaround for keyboard input not working sometimes.
+## See https://github.com/BillyDM/egui-baseview/issues/20
+keyboard_focus_workaround = []
+## Enables logging using NIH-plug's logging feature
+nih_log = ["dep:nih_plug"]
+## Enable this if `nih_log` is disabled
+tracing = ["dep:tracing"]
+
+[dependencies]
+baseview = { git = "https://github.com/RustAudio/baseview.git", rev = "237d323c729f3aa99476ba3efa50129c5e86cad3" }
+raw-window-handle = "0.5"
+egui = { version = "0.33", default-features = false, features = ["bytemuck"] }
+egui_glow = { version = "0.33", features = ["x11"], optional = true }
+egui-wgpu = { version = "0.33", features = ["x11"], optional = true }
+wgpu = { version = "27.0.1", optional = true }
+keyboard-types = { version = "0.6", default-features = false }
+raw-window-handle-06 = { package = "raw-window-handle", version = "0.6", optional = true }
+# TODO: Enable wayland feature when baseview gets wayland support.
+copypasta = { version = "0.10", default-features = false, features = ["x11"] }
+nih_plug = { path = "../nih-plug", default-features = false, optional = true }
+tracing = { version = "0.1", optional = true }
+open = "5.1"
+pollster = { version = "0.4", optional = true }
+thiserror = "2.0"

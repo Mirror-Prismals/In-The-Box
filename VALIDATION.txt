@@ -1,0 +1,83 @@
+0.6.2: Standard universal build, ZIP, and system install passed signature
+verification. VST3 hosts on Apple Silicon and Rosetta verified independent
+MIDI attacks and overlapping releases, 500 ms release on note-off and
+pedal-up, and full sustain at the saved Output dB level. Free-mode gain
+matched 0.6.1. The native editor verified live Curiosity and Output dB
+animation and editing the base while held. DSP, rack, editor, and patchboard
+regressions passed, including retrigger, sustain, and route depth tests.
+
+0.6.1: Hyacinth and rack suites passed (46 and 25 tests respectively).
+Native VST3 renders on arm64 and x86_64 (Rosetta) verified Learning's
+Output dB attack, sustain, and release against the unchanged base gain.
+The native editor showed both Curiosity and Output dB moving during Env 1,
+then returning on release. A knob drag while Env 1 was active edited the
+base value and modulation itself emitted no host parameter changes.
+
+0.6.0: Universal build, ZIP, and system install passed strict signature
+verification. Native arm64 and x86_64 (Rosetta) VST3 hosts verified Env 1
+to Oscillator A Level at +100%, including silence before/after the shape
+and 0.70 gain at 70% sustain. Native audition also triggers the envelope.
+Env 1 to Learning Curiosity changed the audio and preserved the base
+parameter. The original VST3 classes and rack recall still pass, with
+3,608 unique parameter IDs per class. The destination picker and all
+16 route rows were checked in the native editor.
+
+0.5.1: Learning Oscillator shares its trained model across MIDI voices.
+58 Hyacinth DSP checks, 37 Hyacinth editor and runtime checks, and 25 rack
+checks passed. The native editor verified the six original presets, preset
+selection and Freeze reaching the processor, and complete live readouts.
+In the VST3 host, three 80–90 ms notes retained the learned harmonics across
+gaps, followed MIDI pitch, and stayed silent outside the notes. The same
+fixture reproduced the pure-sine bug in 0.5.0. A single offline setup now
+renders correctly in a fast bounce.
+
+0.5.0: Normal Build.py produced the universal VST3. Strict signing,
+extracted ZIP verification and the installed system bundle checks passed.
+25 rack tests and 11 original Starried DSP tests passed. The native SDK host
+on arm64 and x86_64 (Rosetta) verified both original VST3 classes and 3,592
+unique parameter IDs per class. Reordering Starried and Real Summer changed
+the processed audio, and VST state recall reproduced the new order and render
+exactly. Both inserts report 450 samples of total latency at 48 kHz, with
+matched bypass. 0.4.0 state preserves loaded modules and their settings.
+The native AppKit host showed the complete default editor at 1040 × 749,
+252 points shorter than 0.4.0. Starried Q/R/T and the Real Summer Tape and
+Transformer faceplates were rendered and visually checked. Real Summer
+switch states and the independent limiter displayed correctly.
+
+0.4.0: Normal Build.py built and signed the universal VST3. Signature
+verification passed for the bundle and extracted ZIP. Both VST3 classes
+rendered on arm64 and x86_64 (Rosetta) with 3,549 unique host parameter IDs.
+A paced 48 kHz arm64 render exercised three different Hyacinth Ultra engines
+with 128-frame callbacks. All six factory patches rendered MIDI audio.
+Tests verify legacy engine/state compatibility, all directed phase and
+ring routes, filter separation, preset isolation, and editor audition release.
+
+0.3.0: Build.py produced a universal arm64/x86_64 VST3. Strict sign checks
+passed for the original bundle and extracted ZIP. A VST3 SDK host verified Tape,
+Transformer, Clean, and active limiting on both slices (Intel under Rosetta).
+The Real Summer insert reported 306 samples of latency at 48 kHz in every mode.
+Rack tests covered both module and host bypass alignment, the legacy Tape DSP
+comparison, inter-sample peak handling and Real Summer editor gestures.
+
+0.2.0: Build.py produced a universal arm64/x86_64 VST3. Strict signature checks
+passed before packaging and after ZIP extraction. A VST3 SDK smoke host loaded
+and rendered both classes on arm64 and x86_64 (Rosetta), including three loaded
+modules, host-reported latency, and nonzero MIDI output. Rack tests cover
+parameter IDs, bypass alignment, panel selection, and both modulation routes.
+
+0.1.4 adaptive enclosure: native host measured 1040 × 1053 after loading Color Distortion, then 1040 × 780 after closing it. Its full 1000 × 740 interface fills the workspace proportionally. Corrected the parented macOS viewport update so the larger canvas is not stretched. Both architectures rebuilt and signed; 94/94 validator checks passed on each. Captured actual editor in color-distortion-snug.png and visually verified proportions.
+
+0.1.3 embedded graphics update: Color Distortion 0.6.0 original Rust panel and artwork embedded in the workspace. Native pointer checks verified module selection, Fit/Window views, Original-to-SU(3) control change, and removable-faceplate internal editor. Screenshots captured from the real VST3 editor. Both Mac architectures built and signature verified; 94/94 Steinberg validator checks passed per architecture. Parent audio remains passthrough/silent; embedded controls are isolated local state with no parent audio routing or automation.
+
+0.1.2 text cleanup: removed Mira, title subtitle, repeated footer title and modular-audio footer label. Rebuilt both architectures and verified signatures. Layout, artwork and audio processing unchanged. Native editor captured as render-4x3-clean.png.
+
+0.1.1 layout update: 1040 × 780 (4:3 landscape). Both Mac architectures rebuilt; strict codesign verified. Native editor attached, rendered to render-4x3.png, visually reviewed, and detached. Audio processing code unchanged.
+
+Previous foundation validation:
+In the Box 0.1.0 graphics prototype
+Universal VST3: arm64 + x86_64; strict code-signature verification passed.
+Steinberg validator: 94 tests passed / 0 failed on each architecture, covering both effect and instrument classes.
+Native Rust editor: attached, rendered to first-render.png, and detached successfully.
+The image is an actual VST3 editor capture.
+Effect is currently audio passthrough; instrument is silent. No individual plugin engines or modulation graph are connected.
+Not installed into system or user VST3 scan folders.

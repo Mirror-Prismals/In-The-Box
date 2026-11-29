@@ -1,0 +1,3 @@
+malloc_buf-0.0.6
+
+https://raw.githubusercontent.com/SSheldon/malloc_buf/master/LICENSE

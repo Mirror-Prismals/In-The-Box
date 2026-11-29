@@ -1,0 +1,33 @@
+{
+  "cardinal_project": "Salamander128",
+  "cardinal_shader": "Procedures/Shaders/UIColor.frag.wgsl",
+  "cardinal_geometry": "BaseSystem/DawLaneRenderSystem.cpp:pushGradientSkeuomorphicQuad",
+  "cardinal_lightbox": "BaseSystem/DawLightboxSystem.cpp",
+  "font": "Procedures/Fonts/AlegreyaSans-Regular.ttf",
+  "rust_reference": "Wormwood/Workstation/Lightbox.rs",
+  "render_policy": "Baked artwork; no per-frame light transport. Original Cardinal math adapted to the new faceplate geometry.",
+  "color_distortion_ultra": {
+    "version": "0.2.20",
+    "local_copy": "modules/ultra",
+    "changes": "Shared Ultra runtime and embedded editor with per-slot state and rack modulation input. Standalone bundle exports are disabled in the rack build."
+  },
+  "hyacinth_ultra": {
+    "engine_version": "0.12.0",
+    "local_copy": "modules/hyacinth",
+    "changes": "Layers three existing Hyacinth engines with filters, ADSRs, LFOs, a modulation matrix, audio-rate phase and ring routes, and a scoped preset library. Engine A retains the original rack parameter and state IDs."
+  },
+  "real_summer": {
+    "tape_source": "Real Tape 0.14 Rust port from the archived release",
+    "local_copy": "modules/realtape-dsp",
+    "original_blender_scene": "Real Tape 0.14/Design/RealTape.blend",
+    "adapted_blender_scene": "assets/real-summer/Real Summer.blend",
+    "baker": "tools/real_summer_faceplate.py",
+    "limiter_reference": "Mirror-DAWg-Prismals-Pre-Alpha/src/Mirror/PhantomDSP Plug-in Suite/PhantomTruePeakLimiter.cpp",
+    "changes": "Retains the tape processing engine, adds a stereo transformer model and a final stereo-linked oversampled lookahead limiter."
+  },
+  "starried": {
+    "version": "1.5.0",
+    "local_copy": "modules/starried-dsp",
+    "changes": "Embeds the original Q/R/T processing through the release's parity-tested Rust port with the original Starlit Depths artwork, preset state, and live editor telemetry."
+  }
+}

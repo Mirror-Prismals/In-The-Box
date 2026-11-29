@@ -1,0 +1,4 @@
+hexf-parse-0.2.1
+
+CC0-1.0 declared in Cargo.toml.
+https://raw.githubusercontent.com/spdx/license-list-data/main/text/CC0-1.0.txt

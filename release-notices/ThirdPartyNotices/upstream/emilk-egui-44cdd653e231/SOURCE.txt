@@ -1,0 +1,9 @@
+ecolor-0.33.3
+egui-0.33.3
+egui-wgpu-0.33.3
+emath-0.33.3
+epaint-0.33.3
+epaint_default_fonts-0.33.3
+
+https://raw.githubusercontent.com/emilk/egui/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-MIT
+https://raw.githubusercontent.com/emilk/egui/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-APACHE

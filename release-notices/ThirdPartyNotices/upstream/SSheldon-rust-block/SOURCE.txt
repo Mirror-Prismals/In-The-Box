@@ -1,0 +1,4 @@
+block-0.1.6
+
+MIT and author Steven Sheldon declared in the packaged Cargo.toml.
+MIT text and attribution retained in the objc2 predecessor's license.

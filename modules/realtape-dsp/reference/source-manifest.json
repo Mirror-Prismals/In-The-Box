@@ -1,0 +1,19 @@
+{
+  "source": "Real Tape 0.14/Design/RealTape.blend",
+  "sha256": {
+    "audiocore.h": "d53ae81bc23155fefc24de3d55a477021753c401760d632eacb725f78d2f8369",
+    "halfband.h": "1e204a91ea289706a8608e9902036882c69abafca94667b39c7d7f78c422236f",
+    "dspfilters.h": "aec178fef1c7f5106ed04f084035e74cbe5025b1125737a6d44f3b7959625d4b",
+    "adaacached.h": "4bcb8936e14c42795144aa20a687bd09642f46bf40b8755d53c52fe6342b93fc",
+    "orbitcache.h": "fb2418f1282d17e4187a06573465c940a615263cb2c66f3033f407f4e645c7b4",
+    "orbitcache_integral.h": "851734866c3cf5dc306e160ea7fec32e710f800c40be0ec7e07cbe5d2b923c9d",
+    "orbittable.h": "68da60dd9cf95bbd651a01540a161512a0fcabe2f1bc6217f1fcae7c6491da2c",
+    "correctiontable.h": "1a0135a37bc5e9982fdc880d86ac0fe3aee8d5d30758c77525944aeb4f02098f",
+    "playbackkernels.h": "74098a2dc3f78b47e06447bb1bb9b17bb6e76927bf77ab8f189a325abe8a27fa",
+    "tapephysics.h": "3e1ef3bea33a38125eb851e2f9cccb1f6e91b5485a7494d6a397c8e3da294d9c",
+    "micromagnetics.h": "2610061f45b3604b2842b5fb2d222e5bff5c4268357e2c70a2794798ccf33c8c",
+    "parameterstate.h": "c91261245345f27077f4ab85e889e3c88461d403fccefc6dfaf4fe2f6a2600f6",
+    "reelisticproparamids.h": "dc296f761f0712935e5f0ec90306e9d36bf40dabea18a9945a26b7b52801fc65",
+    "reelisticproprocessor.cpp": "2bc52faf64edb3c6059983e4ef9a2e1fe991463b8293660e7ac673c090e7d2d8"
+  }
+}

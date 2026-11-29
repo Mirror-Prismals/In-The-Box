@@ -1,0 +1,33 @@
+[package]
+license = "Apache-2.0"
+authors = ["Mirror-Prismals"]
+name = "color-distortion-vst3"
+version = "0.2.20"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+vst3 = ["nih_plug/vst3"]
+clap = []
+default = ["vst3"]
+midi-instrument = []
+embedded = []
+
+[dependencies]
+mirror-rack-modulation = { path = "../../rack-modulation" }
+serde_json = "=1.0.154"
+ifs-dsp = { package = "ultra-ifs-dsp", path = "../ifs-dsp" }
+nih_plug = { path = "../../../vendor/nih-plug", default-features = false }
+egui-baseview = { path = "../../../vendor/egui-baseview", default-features = false, features = ["wgpu", "default_fonts", "tracing"] }
+baseview = { git = "https://github.com/RustAudio/baseview.git", rev = "237d323c729f3aa99476ba3efa50129c5e86cad3" }
+rustfft = "=6.4.1"
+crossbeam-queue = "0.3"
+
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cocoa = "0.24.1"
+objc = "0.2.7"

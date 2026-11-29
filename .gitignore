@@ -1,0 +1,7 @@
+/target/
+/dist/
+.DS_Store
+__pycache__/
+*.pyc
+*.blend[0-9]
+/third-party/

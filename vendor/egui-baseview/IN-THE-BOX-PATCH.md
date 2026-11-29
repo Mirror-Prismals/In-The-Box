@@ -1,0 +1,1 @@
+Parented macOS InnerSize commands now update physical_size, the egui screen rect and the root viewport inner_rect alongside the native view resize. This prevents stretching a stale drawing viewport after the host frame accepts a plugin-initiated resize.

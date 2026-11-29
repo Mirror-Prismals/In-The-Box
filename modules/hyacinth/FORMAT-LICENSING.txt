@@ -1,0 +1,31 @@
+FORMAT AND LICENSE BOUNDARY
+
+Covered products: hyacinth.
+
+The VST3 format includes GPLv3 vst3-sys bindings. The author's intended
+VST3 release is GPLv3, with complete matching corresponding source and build
+instructions. This does not apply a blanket GPL license to the whole workspace,
+other formats, or separately reusable DSP/UI code. Preserve all existing notices.
+Other products in a shared workspace are outside this policy.
+
+The shared DSP/UI code retains its existing licenses. Files without a declared
+license are not given a new public license by this document. Non-VST3 release
+licensing must account for their selected dependencies and the author's grants.
+A source-code download by itself does not establish a license or compliance.
+
+VST3 remains the default for existing build scripts. For a separate CLAP build:
+python3 tools/format_release.py PRODUCT clap --source-root . --output FORMAT_OUTPUT --mode build
+For a VST3 build use vst3 instead of clap. Color Distortion adds
+--midi-instrument for the instrument variant. The tool selects exactly one format
+and checks the resolved normal/build dependency graph before compilation.
+
+Never enable VST3 in a workspace-wide shared NIH-plug dependency. It would pull
+GPL bindings into unrelated format builds. Keep raw VST3 processing and exports
+behind the vst3 feature. Mixed VST3/CLAP builds intentionally fail.
+AU, AUv3, WAM and production standalone adapters are not implemented here yet;
+do not rename a VST3 or CLAP binary and advertise it as one of these formats.
+Existing silent editor preview executables are not standalone audio hosts.
+
+Dependency checks and export checks are engineering evidence, not a complete
+license audit. Release artifacts still need complete notices/source handling,
+normal host/GUI/listening checks, and platform signing/notarization as applicable.

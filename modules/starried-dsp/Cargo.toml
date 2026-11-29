@@ -1,0 +1,8 @@
+[package]
+license = "Apache-2.0"
+name = "starried-dsp"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust DSP port of Starried 1.5.0 Q/R/T"
+
+[dependencies]

@@ -1,0 +1,15 @@
+{
+  "product": "Starried",
+  "version": "1.5.0",
+  "original_source": "ok-so-we-are-gonna-work-2",
+  "sha256": {
+    "src/dsp/Types.h": "e5df09cfaf16e343a53be47f8a8c9d11ecdfc229a845df12bca84d248cbd76b8",
+    "src/dsp/QEngine.h": "4e40f095b8585ecb9776b66b30a98e0f705d62ed85ece42eef44fe5dc1afcd98",
+    "src/dsp/CEngine.h": "5b741004543412dbf842dc13af1dd2cbc9bbd0c93189eeea7fb310a2a9d504cc",
+    "src/dsp/TEngine.h": "82e2d0a9462e05e3a4f4a915f007ba453103244b273c38b37bd03459640a8370",
+    "src/Parameters.h": "e50b35913b7967630f31821e78da4d5ef2163c7d46ced46a794e57ea3863bb7d",
+    "src/State.h": "ed920605fed4d2ae1160b986e99e0f04e25291426a63dd5ac23751c7a57f0474",
+    "src/Processor.h": "ae8966810b844cb1355e74893a91d087299e4b065505f32ccb9ae6d955125432",
+    "src/Processor.cpp": "754e8fc5d693334fecbbd1322e0d5d6dc61db1b569f1a982e4eeb7fe92a6849b"
+  }
+}

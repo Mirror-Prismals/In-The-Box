@@ -1,0 +1,35 @@
+FORMAT AND LICENSE BOUNDARY
+
+Color Distortion Ultra (audio) and Color Distortion Ultra (midi) are desktop
+forks of Color Distortion. The original format and license terms follow.
+
+The VST3 format includes GPLv3 vst3-sys bindings. The author's intended
+VST3 release is GPLv3, with complete matching corresponding source and build
+instructions. This does not apply a blanket GPL license to the whole workspace,
+other formats, or separately reusable DSP/UI code. Preserve all existing notices.
+Other products in a shared workspace are outside this policy.
+
+The author licenses first-party code in the crates listed below under Apache-2.0,
+including shared DSP/UI and first-party non-VST3 adapters. See LICENSE-APACHE-2.0.
+This is a source license; a combined VST3 distribution remains GPL-3.0-only
+because it includes GPLv3 bindings. Existing GPLv3 release grants remain valid.
+Third-party and vendored code retains its own licenses; no third-party notices
+are replaced. Unlisted products and the Mirror/Prismals game are outside this grant.
+Future non-VST3 artifacts must still satisfy their own dependency licenses.
+
+Covered first-party crates: ifs-dsp, color-distortion-vst3, color-distortion-ios-dsp.
+
+The desktop Ultra VST3 build uses python3 scripts/build-color-distortion.py.
+The script builds and signs the Audio and MIDI bundles separately. See
+FORMAT-SUPPORT.json for the status of other formats.
+
+Never enable VST3 in a workspace-wide shared NIH-plug dependency. It would pull
+GPL bindings into unrelated format builds. Keep raw VST3 processing and exports
+behind the vst3 feature. Mixed VST3/CLAP builds intentionally fail.
+AU, AUv3, WAM and production standalone adapters are not implemented here yet;
+do not rename a VST3 or CLAP binary and advertise it as one of these formats.
+Existing silent editor preview executables are not standalone audio hosts.
+
+Dependency checks and export checks are engineering evidence, not a complete
+license audit. Release artifacts still need complete notices/source handling,
+normal host/GUI/listening checks, and platform signing/notarization as applicable.

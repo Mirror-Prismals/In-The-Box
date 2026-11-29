@@ -1,0 +1,3 @@
+use hyacinth_dsp::engines::{Action,Engine,Patch,Rack};
+use std::{fs,io::Write};
+fn main(){let dir=std::env::args().nth(1).unwrap();fs::create_dir_all(&dir).unwrap();for e in [Engine::Tube,Engine::Learning,Engine::Airtrace,Engine::Excitable,Engine::Soliton]{for note in [36,48,60,69,72,84]{let mut r=Rack::new(48000.);r.set_midi_mode(true);r.configure(e,Patch::new(e),true);r.action(Action::Note(note,true,0.8));let mut file=fs::File::create(format!("{dir}/{}-{note}.f32",e as usize)).unwrap();for _ in 0..300{let mut out=[[0.;2];512];r.render(&mut out);for x in out{file.write_all(&x[0].to_le_bytes()).unwrap();}}}}}
