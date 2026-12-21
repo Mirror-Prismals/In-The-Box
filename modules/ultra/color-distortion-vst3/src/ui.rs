@@ -632,7 +632,7 @@ pub(crate) fn draw_panel_in(
     let toggle_mode = controls.cnot_toggle_ui.value();
     if button(ui, &p, &s, 100.0, 494.0, 120.0,
         if locked { "RATE: LOCK" } else if midi { "RATE: MIDI" } else { "RATE: FREE" }, midi || locked)
-        .on_hover_text("Free runs continuously at the knob rate. MIDI gates notes and follows their pitch. In Ultra, Lock gates notes at the manual circuit rate; note pitch and bend do not retune it.")
+        .on_hover_text("Free runs continuously at the knob rate. MIDI gates notes and follows their pitch. Lock gates notes at the manual circuit rate; note pitch and bend do not retune it.")
         .clicked() {
         if state.ultra {state.trigger_mode=(state.trigger_mode+1)%3;state.trigger_changed=true;}else{set(setter, &controls.midi_trigger, !midi);}
     }

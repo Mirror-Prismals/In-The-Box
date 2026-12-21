@@ -1,4 +1,4 @@
-//! Hyacinth Ultra's faceplate and attached routing and modulation panels.
+//! Original Hyacinth's faceplate and attached routing and modulation panels.
 #[cfg(test)]
 use crate::ultra_controls::engine_target_is_db_output;
 use crate::{
@@ -17,6 +17,9 @@ use hyacinth_dsp::{engines::Engine, graph::specs};
 use nih_plug::prelude::*;
 use std::sync::{atomic::Ordering, Arc};
 
+#[cfg(test)]
+#[path = "ultra_face_preview.rs"]
+mod ultra_face_preview;
 #[path = "ultra_preset_browser.rs"]
 mod ultra_preset_browser;
 #[path = "ultra_right_bank.rs"]
@@ -47,7 +50,7 @@ pub(crate) enum Destination {
 
 impl Destination {
     pub(crate) fn from_route(route: &ModRoute) -> Self {
-        let rack = route.target.value() as usize;
+        let rack = route.target_index();
         let engine = route.engine_target.value() as usize;
         if rack == 0 && engine != 0 {
             Self::Engine(engine)
@@ -79,13 +82,14 @@ impl Destination {
     }
 
     pub(crate) fn write(self, setter: Option<&ParamSetter<'_>>, route: &ModRoute) {
+        set(setter,&route.spectral_target,if let Self::Rack(t)=self {if t>=crate::ultra_controls::SPECTRAL_TARGET_START {(t-crate::ultra_controls::SPECTRAL_TARGET_START+1)as i32}else{0}}else{0});
         match self {
             Self::Rack(0) => {
                 set(setter, &route.engine_target, 0);
                 set(setter, &route.target, 0);
             }
             Self::Rack(target) => {
-                set(setter, &route.target, target as i32);
+                set(setter, &route.target, if target>=crate::ultra_controls::SPECTRAL_TARGET_START {0}else{target as i32});
                 set(setter, &route.engine_target, 0);
             }
             Self::Engine(target) => {
@@ -120,6 +124,7 @@ pub struct EmbeddedHyacinthUltraPanel {
     deck: Deck,
     right_bank: ultra_right_bank::RightBank,
     faceplate: Option<egui::TextureHandle>,
+    pad_host: Option<Arc<dyn GuiContext>>,
     preset_browser: ultra_preset_browser::Browser,
 }
 
@@ -133,9 +138,12 @@ impl EmbeddedHyacinthUltraPanel {
             deck: Deck::default(),
             right_bank: ultra_right_bank::RightBank::default(),
             faceplate: None,
+            pad_host: None,
             preset_browser: ultra_preset_browser::Browser::default(),
         }
     }
+
+    pub fn clear_instance_ui(&self,ctx:&egui::Context){Routing::new(&self.controls,None).clear_instance(ctx);}
 
     pub fn preferred_size(&self) -> [f32; 2] {
         CANVAS
@@ -149,6 +157,13 @@ impl EmbeddedHyacinthUltraPanel {
             if was_active && !active {
                 self.engines[index].release_audition_key(self.controls.engine(index), display);
             }
+            if !active {
+                let setter = self
+                    .pad_host
+                    .as_ref()
+                    .map(|host| ParamSetter::new(host.as_ref()));
+                self.engines[index].release_soda_pad(self.controls.engine(index), setter.as_ref());
+            }
         }
     }
 
@@ -159,6 +174,7 @@ impl EmbeddedHyacinthUltraPanel {
         prefix: &'static str,
     ) {
         let setter = host.map(|host| ParamSetter::new(host.as_ref()));
+        self.pad_host = host.cloned();
         let controls = Arc::clone(&self.controls);
         let current_preset = controls.preset_name.read().unwrap().clone();
         let routing = Routing::new(&controls, setter.as_ref());
@@ -170,13 +186,17 @@ impl EmbeddedHyacinthUltraPanel {
         let visual = at(454., 114., 558., 621.);
         let modulators = at(1024., 114., 398., 621.);
         let deck = at(18., 747., 1404., 215.);
-        let texture = self.faceplate.get_or_insert_with(|| {
+        let original = self.faceplate.get_or_insert_with(|| {
             ui::artwork_texture(
                 ui.ctx(),
-                "Hyacinth Ultra ceramic chassis",
+                "Original Hyacinth ceramic chassis",
                 include_bytes!("../assets/hyacinth-ultra-faceplate.png"),
             )
         });
+        let face_engine =
+            Engine::from_index(controls.engine(self.selected).engine.value() as usize);
+        let themed = crate::engine_ui::faces::ultra_faceplate(ui.ctx(), face_engine);
+        let texture = themed.as_ref().unwrap_or(original);
         ui.painter().image(
             texture.id(),
             rect,
@@ -184,6 +204,18 @@ impl EmbeddedHyacinthUltraPanel {
             Color32::WHITE,
         );
         faceplate_style(ui);
+        if crate::engine_ui::faces::themed(face_engine) {
+            // Keep the original metal profile and widget geometry; replace the
+            // original purple widget tint and ivory ink with neutral silver.
+            let visuals = &mut ui.style_mut().visuals;
+            visuals.override_text_color = Some(Color32::from_rgb(237, 239, 242));
+            visuals.extreme_bg_color = Color32::from_rgb(25, 28, 31);
+            visuals.widgets.inactive.bg_fill = Color32::from_rgb(62, 67, 72);
+            visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(57, 62, 67);
+            visuals.widgets.inactive.bg_stroke.color = Color32::from_rgb(135, 144, 151);
+            visuals.selection.bg_fill = Color32::from_rgb(78, 89, 99);
+            visuals.selection.stroke.color = Color32::from_rgb(225, 232, 238);
+        }
         panel_region(ui, header.shrink2(Vec2::new(15., 8.)), "header", |ui| {
             self.header(ui, setter.as_ref(), &routing);
         });
@@ -212,7 +244,7 @@ impl EmbeddedHyacinthUltraPanel {
         });
         panel_region(ui, modulators.shrink(12.), "modulators", |ui| {
             self.right_bank
-                .draw(ui, &controls, setter.as_ref(), &routing);
+                .draw(ui, &controls, setter.as_ref(), &routing, Engine::from_index(engine_controls.engine.value() as usize));
         });
         panel_region(ui, deck.shrink2(Vec2::new(13., 9.)), "deck", |ui| {
             ui.horizontal(|ui| {
@@ -259,10 +291,18 @@ impl EmbeddedHyacinthUltraPanel {
         routing: &Routing<'_>,
     ) {
         ui.horizontal(|ui| {
-            ui.allocate_ui(Vec2::new(225., 0.), |ui| {
-                // The ULTRA tape is part of the rendered faceplate beside this label.
-                ui.set_min_width(225.);
-                ui.label(RichText::new("HYACINTH").color(CERAMIC).size(25.).strong());
+            // All five Blender plates reserve x=34..146 for the ORIGINAL tape.
+            // Keep the live title and oscillator selectors clear of its lifted edge.
+            ui.allocate_ui(Vec2::new(250., 0.), |ui| {
+                ui.set_min_width(250.);
+                ui.add_space(122.);
+                let engine = self.loaded_engine(self.selected);
+                let ink = if crate::engine_ui::faces::themed(engine) {
+                    Color32::from_rgb(240, 242, 244)
+                } else {
+                    CERAMIC
+                };
+                ui.label(RichText::new("HYACINTH").color(ink).size(25.).strong());
             });
             for (index, name) in LANE_NAMES.iter().enumerate() {
                 let engine = self.loaded_engine(index);
@@ -274,7 +314,7 @@ impl EmbeddedHyacinthUltraPanel {
         });
         ui.add_space(4.);
         ui.horizontal(|ui| {
-            let master = slider(ui, "Master", &self.controls.master, setter, 110.);
+            let master = slider(ui, "Master", &self.controls.master, setter, 110., Some(MASTER_TARGET));
             routing.destination(ui, &master, Destination::Rack(MASTER_TARGET));
             let applied = f32::from_bits(self.displays[0].ultra_master_level.load(Ordering::Relaxed));
             if applied.is_finite() {
@@ -306,10 +346,10 @@ impl EmbeddedHyacinthUltraPanel {
                     });
                     choices(ui, "Output", &lane.route, &BOUNDED_BUS_LABELS, setter, 124.);
                     ui.add_space(5.);
-                    let level = slider(ui, "Mix level", &lane.level, setter, 168.).on_hover_text(
+                    let level = slider(ui, "Mix level", &lane.level, setter, 168., Some(1 + index * 2)).on_hover_text(
                         "Level of this oscillator in the rack mix, before its output routing.",
                     );
-                    let pan = slider(ui, "Pan", &lane.pan, setter, 168.);
+                    let pan = slider(ui, "Pan", &lane.pan, setter, 168., Some(2 + index * 2));
                     routing.destination(ui, &level, Destination::Rack(1 + index * 2));
                     routing.destination(ui, &pan, Destination::Rack(2 + index * 2));
                 });
@@ -332,21 +372,23 @@ impl EmbeddedHyacinthUltraPanel {
                         for (index, route) in self.controls.routes.iter().enumerate() {
                             ui.label(format!("{}", index + 1));
                             ui.push_id(("source", index), |ui| {
-                                choices(ui, "", &route.source, &SOURCE_LABELS, setter, 208.);
+                                let mut index=route.source_index();let before=index;
+                                egui::ComboBox::from_id_salt("source").width(208.).selected_text(SOURCE_LABELS[index]).show_ui(ui,|ui|{for(i,label)in SOURCE_LABELS.iter().enumerate(){ui.selectable_value(&mut index,i,*label);}});
+                                if index!=before {if route.is_empty() && route.amount.value()==0. { set(setter,&route.amount,1.); } set(setter,&route.motion_source,index.saturating_sub(8)as i32);set(setter,&route.source,if index<=8{index as i32}else{0});}
                             });
                             ui.push_id(("destination", index), |ui| {
                                 self.destination_picker(ui, route, setter);
                             });
                             ui.push_id(("depth", index), |ui| {
-                                slider(ui, "", &route.amount, setter, 192.);
+                                slider(ui, "", &route.amount, setter, 192., None);
                             });
                             let (status, explanation) = self.route_status(
-                                route.source.value(),
+                                route.source_index() as i32,
                                 Destination::from_route(route),
                                 route.amount.value(),
                             );
                             let label = match status {
-                            "Active" | "Per-note amp envelope" | "Shared amp envelope" => {
+                                "Active" | "Per-note amp envelope" | "Shared amp envelope" => {
                                     RichText::new(status).color(Color32::LIGHT_GREEN)
                                 }
                                 "Paused" => RichText::new(status).color(Color32::LIGHT_YELLOW),
@@ -362,9 +404,10 @@ impl EmbeddedHyacinthUltraPanel {
                                 .on_hover_text("Clear this modulation row.")
                                 .clicked()
                             {
+                                set(setter, &route.motion_source, 0);
                                 set(setter, &route.source, 0);
                                 Destination::Rack(0).write(setter, route);
-                                set(setter, &route.amount, 0.);
+                                set(setter, &route.amount, 1.);
                             }
                             ui.end_row();
                         }
@@ -408,7 +451,7 @@ impl EmbeddedHyacinthUltraPanel {
                             for (param, spec) in specs(engine as usize).iter().enumerate() {
                                 if let Some(target) = engine_target(lane, engine, param) {
                                     let source = if engine_target_needs_free_mode(engine, param) {
-                                        format!("    {} · Free mode", spec.label)
+                                        format!("    {} · Free / Lock", spec.label)
                                     } else {
                                         format!("    {}", spec.label)
                                     };
@@ -423,6 +466,7 @@ impl EmbeddedHyacinthUltraPanel {
                         ui.separator();
                         ui.label(RichText::new("Rack controls").strong());
                         for target in 1..TARGET_LABELS.len() {
+                            if !self.controls.modulation_target_available(target){continue;}
                             let destination = Destination::Rack(target);
                             let option =
                                 ui.selectable_value(&mut selected, destination, destination.label());
@@ -438,6 +482,7 @@ impl EmbeddedHyacinthUltraPanel {
             .inner;
         response.on_hover_text(label);
         if selected != destination {
+            if route.is_empty() && route.amount.value() == 0. { set(setter, &route.amount, 1.); }
             selected.write(setter, route);
         }
     }
@@ -458,6 +503,7 @@ impl EmbeddedHyacinthUltraPanel {
         };
         let mut amplitude_envelope_free_mode = None;
         let mut internal_voice_envelope = false;
+        if let Destination::Rack(target)=destination {if !self.controls.modulation_target_available(target){return paused("This destination belongs to a different filter type.".into());}}
         match destination {
             Destination::Engine(target) => {
                 let Some((lane, engine, parameter)) = decode_engine_target(target) else {
@@ -475,9 +521,10 @@ impl EmbeddedHyacinthUltraPanel {
                 }
                 if engine_target_needs_free_mode(engine, parameter)
                     && !self.controls.engine(lane).running.value()
+                    && !self.controls.engine(lane).rate_lock.value()
                 {
                     return paused(
-                        "Switch this oscillator to Rate: Free to use its manual tuning control."
+                        "Use Rate: Free or Rate: Lock to modulate its manual tuning control."
                             .into(),
                     );
                 }
@@ -520,7 +567,7 @@ impl EmbeddedHyacinthUltraPanel {
             _ => {}
         }
         if self.controls.bypass.value() {
-            return paused("Turn off Hyacinth Ultra bypass to resume this route.".into());
+            return paused("Turn off Original Hyacinth bypass to resume this route.".into());
         }
         if depth == 0. {
             return (
@@ -563,9 +610,9 @@ impl EmbeddedHyacinthUltraPanel {
                             let index = group * 3 + row;
                             ui.label(*label);
                             let phase =
-                                slider(ui, "", &self.controls.fm[index].depth, setter, 150.);
+                                slider(ui, "", &self.controls.fm[index].depth, setter, 150., Some(FM_TARGET_START + index));
                             let ring =
-                                slider(ui, "", &self.controls.ring[index].depth, setter, 150.);
+                                slider(ui, "", &self.controls.ring[index].depth, setter, 150., Some(RING_TARGET_START + index));
                             routing.destination(
                                 ui,
                                 &phase,
@@ -680,8 +727,12 @@ fn slider(
     parameter: &FloatParam,
     setter: Option<&ParamSetter<'_>>,
     width: f32,
+    target: Option<usize>,
 ) -> egui::Response {
-    let mut normalized = parameter.unmodulated_normalized_value();
+    let offset = target
+        .and_then(|target| mirror_rack_modulation::ui::display_offset(ui.ctx(), target as u32));
+    let mut normalized = offset.map(|amount| parameter.preview_normalized(parameter.value() + amount))
+        .unwrap_or_else(|| parameter.unmodulated_normalized_value()).clamp(0., 1.);
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().slider_width = width;
@@ -837,7 +888,7 @@ mod tests {
                     _ => false,
                 })
             };
-            assert!(labels("HYACINTH", 18., 151.));
+            assert!(labels("HYACINTH", 150., 165.));
             assert!(labels("Envelopes", 1024., 1422.));
             assert!(labels("PRESETS   /   Current patch", 1040., 1405.));
             assert!(labels("Modulation", 18., 420.));

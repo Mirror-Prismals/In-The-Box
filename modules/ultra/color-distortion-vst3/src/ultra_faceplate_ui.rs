@@ -658,6 +658,7 @@ impl Faceplate<'_, '_, '_> {
         let value = edited
             .map(|n| parameter.preview_plain(n))
             .or(live)
+            .or_else(|| mirror_rack_modulation::ui::widget_offset(self.ui.ctx(), &response).map(|offset| if title == "CIRCUIT RATE" { parameter.preview_plain(parameter.preview_normalized(parameter.value() * (offset * 8.).exp2()).clamp(0., 1.)) } else { parameter.preview_plain((base + offset).clamp(0., 1.)) }))
             .unwrap_or_else(|| parameter.unmodulated_plain_value());
         self.rotary(
             center,

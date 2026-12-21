@@ -1,0 +1,80 @@
+{
+  "renderer": "Blender 5.0.1 / Cycles",
+  "samples": 64,
+  "baked_only": true,
+  "generator": "../../tools/engine_face_blender.py",
+  "assets": [
+    {
+      "name": "soda",
+      "filename": "soda.png",
+      "width": 1000,
+      "height": 700,
+      "rgba": true,
+      "sha256": "df2eb9edcc4d08aa96ed23205c0629fcc8d838809d83523604720d859b00534e",
+      "scene": "soda.blend"
+    },
+    {
+      "name": "snowflake",
+      "filename": "snowflake.png",
+      "width": 800,
+      "height": 800,
+      "rgba": true,
+      "sha256": "fbffa87b055720a981a09eeb606e872457e940d470fe6b3e7165489e90a67925",
+      "scene": "snowflake.blend"
+    },
+    {
+      "name": "snow_enclosure",
+      "filename": "snow_enclosure.png",
+      "width": 800,
+      "height": 800,
+      "rgba": true,
+      "sha256": "25ddcb492de322cc8a36c630111b36507a354d86906e9c1e5437963a8b4bf0dc",
+      "scene": "snow_enclosure.blend"
+    },
+    {
+      "name": "katana",
+      "filename": "katana.png",
+      "width": 1000,
+      "height": 350,
+      "rgba": true,
+      "sha256": "64a44e37d05782f5f128b7e293b64860966131b1630afb7962be7f2a754a6ec1",
+      "scene": "katana.blend"
+    },
+    {
+      "name": "pipe",
+      "filename": "pipe.png",
+      "width": 1000,
+      "height": 350,
+      "rgba": true,
+      "sha256": "737f3cb943f63e8808fc18a3b4c403d908386a78c9ce0cc483fd2303bbed0049",
+      "scene": "pipe.blend"
+    },
+    {
+      "name": "bar",
+      "filename": "bar.png",
+      "width": 1000,
+      "height": 350,
+      "rgba": true,
+      "sha256": "dfb2d6cb5aa48818df7d14982451fd57b6b63735e4328ca6abfe176f6a6193c8",
+      "scene": "bar.blend"
+    },
+    {
+      "name": "rod",
+      "filename": "rod.png",
+      "width": 1000,
+      "height": 350,
+      "rgba": true,
+      "sha256": "4931ae3f01179f8febcbadfb163b20e8416e6fbb4eb7411f668ffc8ed9806b06",
+      "scene": "rod.blend"
+    },
+    {
+      "name": "panel-neutral",
+      "filename": "panel-neutral.png",
+      "width": 2200,
+      "height": 1520,
+      "rgba": true,
+      "sha256": "bc90a15243f2a7b4755994217af6162dfae38419112688d343f899b9d245c0bf",
+      "scene": "panel-neutral.blend"
+    }
+  ]
+}

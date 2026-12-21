@@ -13,6 +13,8 @@ use std::{collections::BTreeMap, io};
 #[path = "ultra_factory_sounds.rs"]
 mod ultra_factory_sounds;
 
+// The product name changed. Keep the on-disk library and host state keys stable.
+const PRESET_FOLDER: &str = "Hyacinth Ultra";
 const FORMAT: &str = "hyacinth-ultra";
 const FORMAT_VERSION: u32 = 1;
 const PRESET_NAME: &str = "hyacinth_ultra_preset";
@@ -44,7 +46,7 @@ pub(crate) const FACTORY: [(&str, &str); 12] = [
     ),
     (
         "Memory Material Init",
-        "The original Hyacinth Ultra starting patch with Memory Material.",
+        "The first Original Hyacinth patch, built around Memory Material.",
     ),
     (
         "Velvet Bass",
@@ -108,7 +110,7 @@ struct PresetFile {
 }
 
 pub(crate) fn list() -> io::Result<Vec<String>> {
-    patch_library::list_at(&patch_library::application_patch_dir("Hyacinth Ultra")?)
+    patch_library::list_at(&patch_library::application_patch_dir(PRESET_FOLDER)?)
 }
 
 pub(crate) fn save(
@@ -119,7 +121,7 @@ pub(crate) fn save(
 ) -> io::Result<()> {
     let mut state = scoped_state(&host.get_state(), prefix);
     if state.params.is_empty() {
-        return Err(invalid("The host has no Hyacinth Ultra state to save."));
+        return Err(invalid("The host has no Original Hyacinth state to save."));
     }
     set_name(&mut state, name.trim());
     let file = PresetFile {
@@ -128,7 +130,7 @@ pub(crate) fn save(
         state,
     };
     patch_library::save_at(
-        &patch_library::application_patch_dir("Hyacinth Ultra")?,
+        &patch_library::application_patch_dir(PRESET_FOLDER)?,
         name,
         &file,
         replace,
@@ -137,7 +139,7 @@ pub(crate) fn save(
 
 pub(crate) fn load(host: &dyn GuiContext, prefix: &str, name: &str) -> io::Result<()> {
     let patch: PresetFile = patch_library::load_at(
-        &patch_library::application_patch_dir("Hyacinth Ultra")?,
+        &patch_library::application_patch_dir(PRESET_FOLDER)?,
         name,
     )?;
     let state = validate_patch(patch)?;
@@ -218,7 +220,7 @@ fn apply(
 ) -> io::Result<()> {
     let mut parent = host.get_state();
     if !parent.params.keys().any(|key| key.starts_with(prefix)) {
-        return Err(invalid("The host has no Hyacinth Ultra state to restore."));
+        return Err(invalid("The host has no Original Hyacinth state to restore."));
     }
     set_name(&mut preset, name);
     merge(&mut parent.params, preset.params, prefix);
@@ -230,7 +232,7 @@ fn apply(
 fn validate_patch(patch: PresetFile) -> io::Result<PluginState> {
     if patch.format != FORMAT || patch.version != FORMAT_VERSION || patch.state.params.is_empty() {
         return Err(invalid(
-            "This file is not a supported Hyacinth Ultra preset.",
+            "This file is not a supported Original Hyacinth preset.",
         ));
     }
     let controls = HyacinthUltraControls::default();

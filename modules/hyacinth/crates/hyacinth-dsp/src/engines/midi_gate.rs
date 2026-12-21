@@ -2,6 +2,7 @@ use super::amp_envelope::{VoiceAmp, VoiceAmpConfig};
 use super::{Engine, Patch, ENGINE_COUNT};
 pub struct MidiGate {
     pub enabled: bool,
+    pub locked: bool,
     counts: [[u16; 128]; ENGINE_COUNT],
     pedal: [bool; ENGINE_COUNT],
     started: [bool; ENGINE_COUNT],
@@ -15,6 +16,7 @@ impl Default for MidiGate {
     fn default() -> Self {
         Self {
             enabled: false,
+            locked: false,
             counts: [[0; 128]; ENGINE_COUNT],
             pedal: [false; ENGINE_COUNT],
             started: [false; ENGINE_COUNT],
@@ -29,8 +31,10 @@ impl Default for MidiGate {
 impl MidiGate {
     pub fn set_enabled(&mut self, on: bool) {
         if self.enabled != on {
+            let locked=self.locked;
             *self = Self::default();
             self.enabled = on;
+            self.locked=locked;
         }
     }
     pub fn counts(&self) -> [[u16; 128]; ENGINE_COUNT] {
@@ -38,12 +42,14 @@ impl MidiGate {
     }
     pub fn clear(&mut self) {
         let on = self.enabled;
+        let locked=self.locked;
         let shared = self
             .shared_voice_amp
             .then(|| self.voice_amp.as_ref().map(|amp| amp.config))
             .flatten();
         *self = Self::default();
         self.enabled = on;
+        self.locked=locked;
         self.set_shared_voice_amp(shared);
     }
     pub fn note(&mut self, e: Engine, n: u8, on: bool, v: f64) {
@@ -71,12 +77,13 @@ impl MidiGate {
     pub fn pedal(&mut self, e: Engine, on: bool) {
         self.pedal[e as usize] = on;
     }
+    pub fn held(&self,e:Engine)->bool{self.counts[e as usize].iter().any(|n|*n>0)||(self.pedal[e as usize]&&self.started[e as usize])}
     pub fn pitch_hz(&self, e: Engine) -> Option<f64> {
-        (self.enabled && self.started[e as usize])
+        (self.enabled && !self.locked && self.started[e as usize])
             .then(|| 440. * 2f64.powf((self.note[e as usize] as f64 - 69.) / 12.))
     }
     pub fn patch(&self, e: Engine, mut p: Patch) -> Patch {
-        if !self.enabled
+        if !self.enabled || self.locked
             || !(self.counts[e as usize].iter().any(|c| *c > 0)
                 || (self.pedal[e as usize] && self.started[e as usize]))
         {
@@ -91,7 +98,7 @@ impl MidiGate {
         p
     }
     pub fn material_rate(&self) -> Option<f64> {
-        (self.enabled
+        (self.enabled && !self.locked
             && (self.counts[0].iter().any(|c| *c > 0) || (self.pedal[0] && self.started[0])))
             .then(|| (440. * 2f64.powf((self.note[0] as f64 - 69.) / 12.)).clamp(20., 1200.))
     }
@@ -160,6 +167,7 @@ impl MidiGate {
             * if matches!(
                 e,
                 Engine::Memory
+                    | Engine::Pneuma
                     | Engine::Airtrace
                     | Engine::Egress
                     | Engine::Tube
@@ -195,3 +203,5 @@ mod tests {
         assert_eq!(gate.gain(Engine::Memory, 48000.), 0.);
     }
 }
+
+#[cfg(test)]mod lock_tests{use super::*;#[test]fn lock_does_not_disable_midi_gate_or_change_its_note_ownership(){let mut g=MidiGate::default();g.locked=true;g.set_enabled(true);g.note(Engine::Memory,72,true,1.);assert_eq!(g.pitch_hz(Engine::Memory),None);assert_eq!(g.material_rate(),None);for _ in 0..1000{g.gain(Engine::Memory,48000.);}assert!(g.gain(Engine::Memory,48000.)>0.9);g.note(Engine::Memory,72,false,0.);for _ in 0..2000{g.gain(Engine::Memory,48000.);}assert_eq!(g.gain(Engine::Memory,48000.),0.);g.clear();assert!(g.locked);}}

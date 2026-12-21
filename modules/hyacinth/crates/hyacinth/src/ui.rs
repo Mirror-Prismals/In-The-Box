@@ -43,6 +43,11 @@ impl Default for UiState {
 
 impl UiState {
     #[cfg(feature = "embedded")]
+    pub(crate) fn release_soda_pad(&mut self, controls: &Controls, setter: Option<&ParamSetter>) {
+        crate::engine_ui::workspace::release_soda_pad(&mut self.engines, controls, setter);
+    }
+
+    #[cfg(feature = "embedded")]
     pub(crate) fn release_audition_key(&mut self, controls: &Controls, display: &DisplayState) {
         use hyacinth_dsp::engines::{Action, Engine};
 
@@ -111,7 +116,7 @@ pub(crate) fn ultra_ceramic_knob(ctx: &egui::Context) -> egui::TextureHandle {
     }
     let texture = artwork_texture(
         ctx,
-        "Hyacinth Ultra ceramic",
+        "Original Hyacinth ceramic",
         include_bytes!("../assets/hyacinth-ultra-knob.png"),
     );
     ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
@@ -244,6 +249,7 @@ fn knob(
     let live = setter.and_then(|_| modulation_value(display, Engine::Memory, id + 1, param));
     let editing = changed || response.dragged();
     let painter = ui.painter();
+    state.engines.activity.draw(ui, id + 1, center, 37. * z);
     let normalized = draw_knob_pointer(painter, center, z, base, live, editing);
     text(painter, center + Vec2::new(0., 60. * z), 11. * z, label, INK);
     let describe_value = |normalized| memory_knob_value(id, param.preview_plain(normalized));
@@ -612,6 +618,7 @@ pub fn draw_inside(
             } else {
                 state.preview_sustain.unwrap_or(c.sustain.value())
             };
+            state.engines.activity.refresh(ui, c, d, Engine::Memory, hyacinth_dsp::engines::Patch::new(Engine::Memory), running);
             for (id, (param, label)) in c
                 .floats()
                 .into_iter()

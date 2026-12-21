@@ -76,6 +76,32 @@ pub const ParallelMode: usize = 158;
 pub const OrderSlot0: usize = 160;
 pub const OrderSlot1: usize = 161;
 pub const OrderSlot2: usize = 162;
+pub const SSelected:usize=4;
+pub const SPosition:usize=163;
+pub const SEnabled:usize=191;
+pub const SFirst:usize=170;
+pub const SMix:usize=170;
+pub const SDecay:usize=171;
+pub const SCoupling:usize=172;
+pub const SDispersion:usize=173;
+pub const SDamping:usize=174;
+pub const SWidth:usize=175;
+pub const SLength1:usize=176;
+pub const SLength2:usize=177;
+pub const SLength3:usize=178;
+pub const SLength4:usize=179;
+pub const SExcite:usize=180;
+pub const SListen:usize=181;
+pub const SDrive:usize=182;
+pub const SOutput:usize=183;
+pub const SMode:usize=184;
+pub const SLeftDelay:usize=185;
+pub const SRightDelay:usize=186;
+pub const SRightLength1:usize=187;
+pub const SRightLength2:usize=188;
+pub const SRightLength3:usize=189;
+pub const SRightLength4:usize=190;
+pub const SLast:usize=190;
 pub const ParamCapacity: usize = 192;
 pub type Values = [f64; ParamCapacity];
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +146,31 @@ impl ParamDef {
     }
 }
 pub const DEFINITIONS: &[ParamDef] = &[
+    ParamDef{id:SSelected,name:"S: Selected",label:"S SELECTED",unit:"",lo:0.0,hi:1.0,initial:0.0,scale:Scale::Boolean},
+    ParamDef{id:SPosition,name:"Resonator position",label:"S POSITION",unit:"",lo:0.0,hi:3.0,initial:2.0,scale:Scale::Choice},
+    ParamDef{id:SEnabled,name:"S: Enabled",label:"S ENABLED",unit:"",lo:0.0,hi:1.0,initial:0.0,scale:Scale::Boolean},
+    ParamDef{id:170,name:"S: Mix",label:"MIX",unit:"%",lo:0.0,hi:1.0,initial:0.25,scale:Scale::Linear},
+    ParamDef{id:171,name:"S: Decay",label:"DECAY",unit:"s",lo:0.1,hi:8.0,initial:1.8,scale:Scale::Linear},
+    ParamDef{id:172,name:"S: Coupling",label:"COUPLING",unit:"%",lo:0.0,hi:1.0,initial:0.75,scale:Scale::Linear},
+    ParamDef{id:173,name:"S: Dispersion",label:"DISPERSION",unit:"%",lo:0.0,hi:1.0,initial:0.5,scale:Scale::Linear},
+    ParamDef{id:174,name:"S: Damping cutoff",label:"DAMPING",unit:"Hz",lo:1000.0,hi:20000.0,initial:8000.0,scale:Scale::Linear},
+    ParamDef{id:175,name:"S: Width",label:"WIDTH",unit:"%",lo:0.0,hi:1.0,initial:0.8,scale:Scale::Linear},
+    ParamDef{id:176,name:"S: Left tap 1",label:"LEFT TAP 1",unit:"ms",lo:5.0,hi:150.0,initial:19.0,scale:Scale::Linear},
+    ParamDef{id:177,name:"S: Left tap 2",label:"LEFT TAP 2",unit:"ms",lo:5.0,hi:150.0,initial:31.0,scale:Scale::Linear},
+    ParamDef{id:178,name:"S: Left tap 3",label:"LEFT TAP 3",unit:"ms",lo:5.0,hi:150.0,initial:47.0,scale:Scale::Linear},
+    ParamDef{id:179,name:"S: Left tap 4",label:"LEFT TAP 4",unit:"ms",lo:5.0,hi:150.0,initial:67.0,scale:Scale::Linear},
+    ParamDef{id:180,name:"S: Excitation position",label:"EXCITATION",unit:"%",lo:0.0,hi:1.0,initial:0.3,scale:Scale::Linear},
+    ParamDef{id:181,name:"S: Listening position",label:"LISTENING",unit:"%",lo:0.0,hi:1.0,initial:0.7,scale:Scale::Linear},
+    ParamDef{id:182,name:"S: Saturation",label:"SATURATION",unit:"%",lo:0.0,hi:1.0,initial:0.0,scale:Scale::Linear},
+    ParamDef{id:183,name:"S: Output",label:"OUTPUT",unit:"dB",lo:-24.0,hi:6.0,initial:0.0,scale:Scale::Linear},
+    ParamDef{id:184,name:"S: Routing mode",label:"MODE",unit:"",lo:0.0,hi:2.0,initial:0.0,scale:Scale::Choice},
+    ParamDef{id:185,name:"S: Left delay",label:"LEFT DELAY",unit:"ms",lo:0.0,hi:500.0,initial:0.0,scale:Scale::Linear},
+    ParamDef{id:186,name:"S: Right delay",label:"RIGHT DELAY",unit:"ms",lo:0.0,hi:500.0,initial:0.0,scale:Scale::Linear},
+    ParamDef{id:187,name:"S: Right tap 1",label:"RIGHT TAP 1",unit:"ms",lo:5.0,hi:150.0,initial:23.0,scale:Scale::Linear},
+    ParamDef{id:188,name:"S: Right tap 2",label:"RIGHT TAP 2",unit:"ms",lo:5.0,hi:150.0,initial:37.0,scale:Scale::Linear},
+    ParamDef{id:189,name:"S: Right tap 3",label:"RIGHT TAP 3",unit:"ms",lo:5.0,hi:150.0,initial:53.0,scale:Scale::Linear},
+    ParamDef{id:190,name:"S: Right tap 4",label:"RIGHT TAP 4",unit:"ms",lo:5.0,hi:150.0,initial:73.0,scale:Scale::Linear},
+
     ParamDef {
         id: LegacyEngine,
         name: "Legacy Q/R/T selection",
@@ -699,10 +750,10 @@ pub fn valid_values(v: &Values) -> bool {
     }
     true
 }
-/// Original version-4 binary state, little endian and keyed by stable parameter ID.
+/// Version-5 state, keyed by stable IDs. Existing Q/R/T selection and order ranges are retained.
 pub fn encode_state(v: &Values) -> Vec<u8> {
     let mut b = Vec::with_capacity(12 + DEFINITIONS.len() * 12);
-    for x in [0x53545244u32, 4, DEFINITIONS.len() as u32] {
+    for x in [0x53545244u32, 5, DEFINITIONS.len() as u32] {
         b.extend(x.to_le_bytes())
     }
     for d in DEFINITIONS {
@@ -718,7 +769,7 @@ pub fn encode_state(v: &Values) -> Vec<u8> {
     }
     b
 }
-/// Imports versions 1–4, including seven-engine session migration.
+/// Imports versions 1–5, including seven-engine sessions; older sessions keep S off.
 pub fn decode_state(b: &[u8]) -> Result<Values, &'static str> {
     if b.len() < 12 {
         return Err("truncated state");
@@ -727,7 +778,7 @@ pub fn decode_state(b: &[u8]) -> Result<Values, &'static str> {
     let magic = u(0);
     let version = u(4);
     let count = u(8) as usize;
-    if magic != 0x53545244 || !(1..=4).contains(&version) || count > ParamCapacity {
+    if magic != 0x53545244 || !(1..=5).contains(&version) || count > ParamCapacity {
         return Err("unsupported state");
     }
     if b.len() < 12 + count * 12 {
@@ -806,8 +857,18 @@ pub fn decode_state(b: &[u8]) -> Result<Values, &'static str> {
             }
         }
     }
+    if version<5{temp[SSelected]=0.;temp[SEnabled]=0.;temp[SPosition]=2./3.;}
     if !valid_values(&temp) {
         return Err("invalid parameter state");
     }
     Ok(temp)
+}
+
+/// Original three-stage identities remain unchanged; S is appended as identity 3.
+pub fn branch_id(engine:usize)->usize{if engine==3{SEnabled}else{BranchEnabled0+engine}}
+pub fn selected_engine(v:&Values)->usize{if v[SSelected]>0.5{3}else{plain(v,Engine) as usize}}
+pub fn engine_order(v:&Values)->[usize;4]{
+    let old:[usize;3]=std::array::from_fn(|i|plain(v,OrderSlot0+i) as usize);
+    let pos=plain(v,SPosition) as usize;let mut out=[3;4];let mut j=0;
+    for (i,e) in out.iter_mut().enumerate(){if i!=pos{*e=old[j];j+=1;}}out
 }

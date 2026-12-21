@@ -1,0 +1,78 @@
+{
+  "source_sha256": "7614bdf7fa6d63c5a4420f2d816cec212ee7d0471e6881fda9cfa71bebbee243",
+  "sample_rate": 48000,
+  "period": 63713,
+  "frames": 381952,
+  "cases": [
+    {
+      "name": "Surprise",
+      "params": {
+        "focus": 1.0,
+        "expectation": 1.0,
+        "strictness": 0.48,
+        "learning": 0.18,
+        "memory": 8.0,
+        "forgetting": 60.0,
+        "recurrence": 1.0,
+        "mix": 1.0,
+        "trim": 0.0
+      }
+    },
+    {
+      "name": "Loops",
+      "params": {
+        "focus": 1.0,
+        "expectation": 1.0,
+        "strictness": 0.72,
+        "learning": 0.1,
+        "memory": 12.0,
+        "forgetting": 120.0,
+        "recurrence": 1.0,
+        "mix": 1.0,
+        "trim": 0.0
+      }
+    },
+    {
+      "name": "Expected",
+      "params": {
+        "focus": -1.0,
+        "expectation": 1.0,
+        "strictness": 0.4,
+        "learning": 0.13,
+        "memory": 8.0,
+        "forgetting": 60.0,
+        "recurrence": 0.9,
+        "mix": 1.0,
+        "trim": 0.0
+      }
+    },
+    {
+      "name": "Transient",
+      "params": {
+        "focus": 1.0,
+        "expectation": 1.0,
+        "strictness": 0.3,
+        "learning": 0.065,
+        "memory": 4.0,
+        "forgetting": 15.0,
+        "recurrence": 0.0,
+        "mix": 1.0,
+        "trim": 3.0
+      }
+    },
+    {
+      "name": "Automation",
+      "params": {
+        "focus": 1.0,
+        "expectation": 1.0,
+        "strictness": 0.48,
+        "learning": 0.18,
+        "memory": 8.0,
+        "forgetting": 60.0,
+        "recurrence": 1.0,
+        "mix": 1.0,
+        "trim": 0.0
+      }
+    }
+  ]
+}

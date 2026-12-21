@@ -6,6 +6,7 @@ mod board_store;
 mod editor;
 mod engine_controls;
 mod engine_ui;
+mod knob_activity;
 mod factory;
 mod patch_library;
 mod patchboard;
@@ -32,6 +33,8 @@ pub struct Controls {
     pub seeds: RwLock<Vec<[u32; 4]>>,
     #[persist = "kick_pattern"]
     pub rhythm: RwLock<[u8; 16]>,
+    #[id = "rate_lock"]
+    pub rate_lock: BoolParam,
     #[id = "running"]
     pub running: BoolParam,
     #[id = "voices"]
@@ -93,6 +96,7 @@ impl Controls {
                     .collect(),
             ),
             rhythm: RwLock::new([2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]),
+            rate_lock: BoolParam::new("Rate lock", false),
             running: BoolParam::new("Free oscillator", false),
             voices: IntParam::new("Voices",8,IntRange::Linear{min:0,max:16}),
             free_note: IntParam::new("Free note",60,IntRange::Linear{min:12,max:108}),
@@ -425,6 +429,7 @@ impl Hyacinth {
             self.epoch += 1;
         }
         let s = worker::Settings {
+            rate_lock: self.controls.rate_lock.value(),
             voices: self.controls.voices.value() as usize,
             voice_amp: voice_amp.filter(|amp| amp.engine == e),
             free_note: Some(self.controls.free_note.value() as u8),
@@ -649,6 +654,7 @@ mod integration_tests {
         for i in 0..hyacinth_dsp::engines::ENGINE_COUNT {
             let e = Engine::from_index(i);
             let settings = worker::Settings {
+                rate_lock: false,
                 voices: 0,
                 voice_amp: None,
                 free_note: None,
@@ -766,6 +772,7 @@ mod integration_tests {
         controls.board.replace(Some(graph)).unwrap();
         let worker = worker::Worker::with_board(48000., controls.board.clone());
         let mut settings = worker::Settings {
+            rate_lock: false,
             voices: 0,
             voice_amp: None,
                 free_note: None,

@@ -1,0 +1,11 @@
+# Thermal
+
+Thermal is a separate filter type in Hyacinth and Color Distortion. `phase.py` is the supplied SPECTRAL PHASE TRANSITION / 2050 LIVE source; its audio decoder, player, and Pythonista UI are replaced by the plug-in's live routing and native controls.
+
+The native stereo core preserves 2048-point square-root Hann WOLA, a 512-frame hop, joint stereo phase estimation, midpoint peak ownership, cubic spectral scattering, harmonic lattice attraction, neighbor-coupled liquid currents, Ornstein–Uhlenbeck gas drift, and actual low/high-band plasma multiplication. The NumPy MT19937/legacy Gaussian sequence and peak draw order are preserved. All nine parameter ranges and four presets are retained. Reset motion clears fluid/thermal history while preserving phase/OLA and random-stream position. Transport changes restart the stream.
+
+Thermal now has its own execution plan. At 48 kHz and host blocks of at least 128 frames it uses preallocated inline processing: 1536 frames of WOLA alignment + 512 frames of hop collection = 2048 frames (42.67 ms), with no worker-queue padding. Smaller callback budgets use the separate 2560-frame worker plan; thresholds scale with sample rate. The graph aligns each selected law's actual latency in parallel/serial routing, bypass and host compensation. The expanded controls show the configured latency. No parameter IDs or ranges changed.
+
+`tools/reference.py` creates four pure-state reference captures plus extreme live automation and Reset motion at hop 190. Native comparisons cover every stereo output sample. Observed maximum error: Solid and Plasma 0; Liquid/Gas 2.33e-10; automation 5.97e-8. The regression bound is 1e-6. Tests also exercise state fractions, pressure, silent/channel-isolated input, extreme controls across 8–768 kHz, mixed-law routing, and worker/offline equality.
+
+The native controls additionally offer 512-, 1024-, and 2048-sample STFT windows (quarter-window hops). 2048 retains the source default; smaller sizes trade spectral resolution for lower fixed latency. At 48 kHz on the direct path they measure 10.67, 21.33, and 42.67 ms respectively. See `../../surprise-dsp/reference/PORT.md` for scheduling, reference captures, and routing verification.

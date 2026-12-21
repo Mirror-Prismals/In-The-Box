@@ -108,7 +108,7 @@ pub fn decode(b: &[u8]) -> Result<Values, String> {
     }
     let version = u32::from_le_bytes(s[4..8].try_into().unwrap());
     let count = u32::from_le_bytes(s[8..12].try_into().unwrap()) as usize;
-    if !(1..=4).contains(&version) || count > ParamCapacity || s.len() != 12 + count * 12 {
+    if !(1..=5).contains(&version) || count > ParamCapacity || s.len() != 12 + count * 12 {
         return Err(bad());
     }
     let mut seen = HashSet::new();
@@ -180,7 +180,12 @@ mod tests {
     use super::*;
     #[test]
     fn preset_roundtrip() {
-        let v = default_values();
+        let mut v = default_values();
+        v[SSelected] = 1.;
+        v[SEnabled] = 1.;
+        v[SMode] = 1.;
+        v[SRightDelay] = 0.37;
+        v[SPosition] = 0.;
         assert_eq!(decode(&encode(&v).unwrap()).unwrap(), v);
     }
     #[test]

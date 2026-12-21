@@ -26,6 +26,7 @@ struct LfoConfig {
     hz: f32,
     shape: i32,
     retrigger: bool,
+    start_phase: f32,
     sync: bool,
     beats: f32,
 }
@@ -48,6 +49,7 @@ struct EngineRoute {
 
 #[derive(Clone, Copy)]
 pub(crate) struct ModulationConfig {
+    motion: surprise_controls::motion::Config,
     envelopes: [EnvelopeConfig; 4],
     lfos: [LfoConfig; 4],
     routes: [RouteConfig; MODULATION_ROUTE_COUNT],
@@ -75,11 +77,8 @@ impl ModulationConfig {
         let mut voice_amps = [None; 3];
         let routes = std::array::from_fn(|index| {
             let route = &controls.routes[index];
-            let source = route.source.value().clamp(0, SOURCE_COUNT as i32) as usize;
-            let target = route
-                .target
-                .value()
-                .clamp(0, TARGET_LABELS.len() as i32 - 1) as usize;
+            let source = route.source_index().min(SOURCE_COUNT);
+            let target = route.target_index().min(TARGET_LABELS.len()-1);
             let amount = bounded(route.amount.value(), 0.0, -1.0, 1.0);
             if target == 0 && source != 0 && amount != 0.0 {
                 if let Some((lane, engine, parameter)) =
@@ -88,6 +87,7 @@ impl ModulationConfig {
                     if controls.oscillators[lane].enabled.value()
                         && engines[lane] == engine
                         && (controls.engine(lane).running.value()
+                            || controls.engine(lane).rate_lock.value()
                             || !engine_target_needs_free_mode(engine, parameter))
                     {
                         let shape_output =
@@ -149,11 +149,13 @@ impl ModulationConfig {
             }
         }
         Self {
+            motion: surprise_controls::motion::Config::new(&controls.motion),
             envelopes,
             lfos: controls.lfos.each_ref().map(|lfo| LfoConfig {
                 hz: bounded(lfo.hz.value(), 1.0, 0.01, 40.0),
                 shape: lfo.shape.value(),
                 retrigger: lfo.retrigger.value(),
+                start_phase: lfo.start_phase.value(),
                 sync: lfo.sync.value(),
                 beats: bounded(lfo.beats.value(), 1.0, 0.0625, 32.0),
             }),
@@ -168,11 +170,11 @@ impl ModulationConfig {
         self.engine_masks
     }
 
-    pub fn engine_frame(&self, sources: &[f32; SOURCE_COUNT]) -> EngineModulationFrame {
+    pub fn engine_frame(&self, sources: &[f32]) -> EngineModulationFrame {
         let mut offsets = [[0.0; PARAMS]; 3];
         let mut output_envelopes = [None; 3];
         for route in self.engine_routes.iter().flatten() {
-            let source = sources[route.source - 1];
+            let source = sources.get(route.source - 1).copied().unwrap_or(0.);
             if route.shape_output {
                 let shape = output_envelopes[route.lane].get_or_insert(EngineOutputEnvelope {
                     parameter: route.parameter,
@@ -282,7 +284,7 @@ impl Lfo {
         trigger: bool,
     ) -> f32 {
         if trigger && config.retrigger {
-            self.phase = 0.0;
+            self.phase = (f64::from(config.start_phase) / 360.).fract();
             self.sample();
         }
         let output = match config.shape {
@@ -318,6 +320,7 @@ impl Lfo {
 }
 
 pub(crate) struct Modulation {
+    motion: surprise_controls::motion::Runtime,
     sample_rate: f32,
     keys: [bool; 16 * 128],
     latched: [bool; 16 * 128],
@@ -335,6 +338,7 @@ pub(crate) struct Modulation {
 impl Modulation {
     pub fn new(sample_rate: f32) -> Self {
         Self {
+            motion: Default::default(),
             sample_rate: bounded(sample_rate, 48_000.0, 8_000.0, 768_000.0),
             keys: [false; 16 * 128],
             latched: [false; 16 * 128],
@@ -474,6 +478,7 @@ impl Modulation {
                 trigger,
             );
         }
+        output.sources[8..14].copy_from_slice(&self.motion.frame(&config.motion,self.sample_rate,tempo));
         for route in &config.routes {
             if route.source != 0 && route.target != 0 && route.amount != 0.0 {
                 let source = output.sources[route.source - 1];
@@ -534,6 +539,24 @@ mod tests {
                 velocity: 0.0,
             }
         }
+    }
+
+    #[test]
+    fn start_phase_is_applied_on_retrigger_only() {
+        let mut cfg = ModulationConfig::from_controls(&UltraControls::default()).lfos[0];
+        let mut lfo = Lfo::new(0);
+        let sample = |lfo: &mut Lfo, cfg, trigger| lfo.frame(cfg, 48_000., 120., 0., trigger);
+        cfg.retrigger = true;
+        for sync in [false, true] {
+            cfg.sync = sync;
+            for (phase, expected) in [(90., 1.), (270., -1.), (360., 0.)] {
+                cfg.start_phase = phase;
+                assert!((sample(&mut lfo, cfg, true) - expected).abs() < 1e-6);
+            }
+        }
+        cfg.start_phase = 90.;
+        cfg.retrigger = false;
+        assert!(sample(&mut lfo, cfg, true).abs() < 0.01);
     }
 
     #[test]
@@ -730,4 +753,15 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]mod motion_tests {
+ use super::*;use nih_plug::prelude::*;
+ unsafe fn put<P:Param>(p:&P,v:P::Plain){p.as_ptr().set_normalized_value(p.preview_normalized(v));}
+ #[test]fn macro_fans_out_with_signed_independent_depths_and_seq_is_live(){let c=UltraControls::default();unsafe{put(&c.motion.macros[0].value,1.);for (i,t,d)in[(0,1,0.25),(1,2,-0.75)]{put(&c.routes[i].motion_source,1);put(&c.routes[i].target,t);put(&c.routes[i].amount,d);}put(&c.routes[2].motion_source,5);put(&c.routes[2].target,3);put(&c.routes[2].amount,0.5);}let config=ModulationConfig::from_controls(&c);let mut m=Modulation::new(48000.);let mut out=ModulationFrame::default();for _ in 0..6000{out=m.frame(&config,120.);}assert!((out.offsets[1]-0.25).abs()<0.0001);assert!((out.offsets[2]+0.75).abs()<0.0001);assert!(out.sources[12]>0.8);assert!(out.offsets[3]>0.4);assert_eq!(c.routes[0].source.preview_plain(1.),8);}
+}
+
+#[cfg(test)]mod locked_tuning_tests{
+ use super::*;use nih_plug::prelude::*;
+ #[test]fn lock_keeps_manual_tuning_routes_active_while_midi_owns_pitch_in_midi_mode(){let c=UltraControls::default();unsafe{c.engine(0).engine.as_ptr().set_normalized_value(c.engine(0).engine.preview_normalized(Engine::Learning as i32));let r=&c.routes[0];r.source.as_ptr().set_normalized_value(r.source.preview_normalized(5));r.engine_target.as_ptr().set_normalized_value(r.engine_target.preview_normalized(crate::ultra_controls::engine_target(0,Engine::Learning,0).unwrap()as i32));r.amount.as_ptr().set_normalized_value(r.amount.preview_normalized(0.5));}assert_eq!(ModulationConfig::from_controls(&c).engine_masks(),[0;3]);unsafe{c.engine(0).rate_lock.as_ptr().set_normalized_value(1.);}assert_ne!(ModulationConfig::from_controls(&c).engine_masks()[0],0);}
 }

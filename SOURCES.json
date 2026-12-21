@@ -4,22 +4,37 @@
   "cardinal_geometry": "BaseSystem/DawLaneRenderSystem.cpp:pushGradientSkeuomorphicQuad",
   "cardinal_lightbox": "BaseSystem/DawLightboxSystem.cpp",
   "font": "Procedures/Fonts/AlegreyaSans-Regular.ttf",
-  "rust_reference": "Wormwood/Workstation/Lightbox.rs",
+  "rust_reference": "Lightbox.rs",
   "render_policy": "Baked artwork; no per-frame light transport. Original Cardinal math adapted to the new faceplate geometry.",
   "color_distortion_ultra": {
-    "version": "0.2.20",
+    "display_name": "Color Distortion Original",
+    "version": "0.9.0",
     "local_copy": "modules/ultra",
-    "changes": "Shared Ultra runtime and embedded editor with per-slot state and rack modulation input. Standalone bundle exports are disabled in the rack build."
+    "changes": "Shared Color Distortion Original runtime and embedded editor with per-slot state and rack modulation input. Standalone bundle exports are disabled in the rack build."
   },
   "hyacinth_ultra": {
+    "display_name": "Original Hyacinth",
     "engine_version": "0.12.0",
     "local_copy": "modules/hyacinth",
-    "changes": "Layers three existing Hyacinth engines with filters, ADSRs, LFOs, a modulation matrix, audio-rate phase and ring routes, and a scoped preset library. Engine A retains the original rack parameter and state IDs."
+    "changes": "Layers three existing Hyacinth engines with filters, ADSRs, LFOs, a modulation matrix, audio-rate phase and ring routes, and a scoped preset library. Engine A retains the original rack parameter and state IDs.",
+    "pneuma": {
+      "source": "User-supplied PNEUMA Live 2.0 Pythonista instrument, engineSource and workletSource",
+      "native_port": "modules/hyacinth/crates/hyacinth-dsp/src/engines/pneuma.rs",
+      "reference": "modules/hyacinth/crates/hyacinth-dsp/reference/pneuma_jet.js",
+      "scope": "Reduced-order coupled pneumatic jet feedback; mono carrier/modulator/blend; Pythonista host and recording/export UI use the VST host equivalents."
+    },
+    "quadrature": {
+      "source": "User-supplied Quadrature Pythonista/Web Audio instrument",
+      "native_port": "modules/hyacinth/crates/hyacinth-dsp/src/engines/quadrature.rs",
+      "reference": "modules/hyacinth/crates/hyacinth-dsp/reference/quadrature",
+      "compressor": "WebKit DynamicsCompressorKernel, BSD notice retained",
+      "verification": "WKWebView OfflineAudioContext fixtures for all listening modes, all five source spectra, and compressor dynamics"
+    }
   },
   "real_summer": {
     "tape_source": "Real Tape 0.14 Rust port from the archived release",
     "local_copy": "modules/realtape-dsp",
-    "original_blender_scene": "Real Tape 0.14/Design/RealTape.blend",
+    "original_blender_scene": "RealTape.blend",
     "adapted_blender_scene": "assets/real-summer/Real Summer.blend",
     "baker": "tools/real_summer_faceplate.py",
     "limiter_reference": "Mirror-DAWg-Prismals-Pre-Alpha/src/Mirror/PhantomDSP Plug-in Suite/PhantomTruePeakLimiter.cpp",
@@ -29,5 +44,18 @@
     "version": "1.5.0",
     "local_copy": "modules/starried-dsp",
     "changes": "Embeds the original Q/R/T processing through the release's parity-tested Rust port with the original Starlit Depths artwork, preset state, and live editor telemetry."
+  },
+  "vst3_host": {
+    "implementation": "modules/vst3-host, src/vst3_host.rs, src/vst3_ui.rs, src/native_view.mm",
+    "sdk": "../Wormwood/Audio/Plugins/vendor/vst3sdk",
+    "license": "MIT, Steinberg Media Technologies GmbH. SDK notices staged by Build.py.",
+    "scope": "Desktop rack, installed VST3 effects and instruments. External binaries are supplied by the user."
+  },
+  "audiopint": {
+    "implementation": "src/audiopint.rs and src/audiopint_ui.rs",
+    "background": "assets/audiopint/optical-oasis.png",
+    "art_provenance": "Built-in image generation; user-approved optical-oasis concept. Corner-anchored luminous white vapor radiating into sky blue, fine grain and soft optical diffusion, 16:9. Animated in egui with a slow mesh UV warp.",
+    "design_reference": "Author-requested Wormwood bubble-note and rainbow CC/comp-lane presentation; no audio tracks and no nested instruments.",
+    "mirror_visuals": "Original BubbleNotes/Baked/images.rgba8 idle frames, premultiplied RGBA; CC seven-band palette and shape-preserving display curves from Wormwood/Workstation/CcComp.rs and Arrangement.rs; square handle geometry from TrackHandles.rs"
   }
 }

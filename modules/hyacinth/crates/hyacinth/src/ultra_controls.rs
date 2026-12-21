@@ -1,4 +1,4 @@
-//! Host and patch controls for Hyacinth Ultra's three independent Hyacinth engines.
+//! Host and patch controls for Original Hyacinth's three independent Hyacinth engines.
 use crate::Controls;
 use hyacinth_dsp::{
     engines::{Engine, ENGINE_COUNT, PARAMS},
@@ -7,7 +7,7 @@ use hyacinth_dsp::{
 use nih_plug::{prelude::*, wrapper::state::ParamValue};
 use std::sync::{Arc, RwLock};
 
-pub const SOURCE_LABELS: [&str; 9] = [
+pub const SOURCE_LABELS: [&str; 15] = [
     "Off",
     "Envelope 1",
     "Envelope 2",
@@ -17,8 +17,9 @@ pub const SOURCE_LABELS: [&str; 9] = [
     "LFO 2",
     "LFO 3",
     "LFO 4",
+    "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Seq 1", "Seq 2",
 ];
-pub const TARGET_LABELS: [&str; 28] = [
+pub const TARGET_LABELS: [&str; 100] = [
     "Off",
     "Oscillator A Level",
     "Oscillator A Pan",
@@ -47,12 +48,85 @@ pub const TARGET_LABELS: [&str; 28] = [
     "LFO 2 Rate",
     "LFO 3 Rate",
     "LFO 4 Rate",
+    "Filter A / Surprise / Focus",
+    "Filter A / Surprise / Expectation",
+    "Filter A / Surprise / Strictness",
+    "Filter A / Surprise / Learning",
+    "Filter A / Surprise / Memory",
+    "Filter A / Surprise / Forgetting",
+    "Filter A / Surprise / Recurrence",
+    "Filter A / Surprise / Mix",
+    "Filter A / Surprise / Trim",
+    "Filter A / Thermal / Temperature",
+    "Filter A / Thermal / Pressure",
+    "Filter A / Thermal / Viscosity",
+    "Filter A / Thermal / Crystal",
+    "Filter A / Thermal / Lattice",
+    "Filter A / Thermal / Turbulence",
+    "Filter A / Thermal / Ionization",
+    "Filter A / Thermal / Mix",
+    "Filter A / Thermal / Trim",
+    "Filter A / Gravity / Center",
+    "Filter A / Gravity / Gravity",
+    "Filter A / Gravity / Horizon",
+    "Filter A / Gravity / Inertia",
+    "Filter A / Gravity / Mass",
+    "Filter A / Gravity / Transients",
+    "Filter A / Gravity / Mix",
+    "Filter A / Gravity / Trim",
+    "Filter A / Gravity / Reserved",
+    "Filter A / Temporal / Density",
+    "Filter A / Temporal / Dispersion",
+    "Filter A / Temporal / Curvature",
+    "Filter A / Temporal / Compression",
+    "Filter A / Temporal / Recombine",
+    "Filter A / Temporal / Tide",
+    "Filter A / Temporal / Rate",
+    "Filter A / Temporal / Mix",
+    "Filter A / Temporal / Trim",
+    "Filter B / Surprise / Focus",
+    "Filter B / Surprise / Expectation",
+    "Filter B / Surprise / Strictness",
+    "Filter B / Surprise / Learning",
+    "Filter B / Surprise / Memory",
+    "Filter B / Surprise / Forgetting",
+    "Filter B / Surprise / Recurrence",
+    "Filter B / Surprise / Mix",
+    "Filter B / Surprise / Trim",
+    "Filter B / Thermal / Temperature",
+    "Filter B / Thermal / Pressure",
+    "Filter B / Thermal / Viscosity",
+    "Filter B / Thermal / Crystal",
+    "Filter B / Thermal / Lattice",
+    "Filter B / Thermal / Turbulence",
+    "Filter B / Thermal / Ionization",
+    "Filter B / Thermal / Mix",
+    "Filter B / Thermal / Trim",
+    "Filter B / Gravity / Center",
+    "Filter B / Gravity / Gravity",
+    "Filter B / Gravity / Horizon",
+    "Filter B / Gravity / Inertia",
+    "Filter B / Gravity / Mass",
+    "Filter B / Gravity / Transients",
+    "Filter B / Gravity / Mix",
+    "Filter B / Gravity / Trim",
+    "Filter B / Gravity / Reserved",
+    "Filter B / Temporal / Density",
+    "Filter B / Temporal / Dispersion",
+    "Filter B / Temporal / Curvature",
+    "Filter B / Temporal / Compression",
+    "Filter B / Temporal / Recombine",
+    "Filter B / Temporal / Tide",
+    "Filter B / Temporal / Rate",
+    "Filter B / Temporal / Mix",
+    "Filter B / Temporal / Trim",
 ];
 pub const FILTER_LABELS: [&str; 4] = ["Low pass", "High pass", "Band pass", "Notch"];
 pub const LFO_SHAPES: [&str; 5] = ["Sine", "Triangle", "Saw", "Square", "Sample and hold"];
 pub const FM_PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
 pub const FM_LABELS: [&str; 6] = ["A → B", "A → C", "B → A", "B → C", "C → A", "C → B"];
 pub const MODULATION_ROUTE_COUNT: usize = 16;
+pub const SPECTRAL_TARGET_START:usize=28;
 pub const FILTER_TARGET_START: usize = 7;
 pub const MASTER_TARGET: usize = 11;
 pub const FM_TARGET_START: usize = 12;
@@ -65,7 +139,7 @@ const OSCILLATOR_STRIDE: usize = 64 * ENGINE_STRIDE;
 const ENGINE_TARGET_MAX: i32 = (OSCILLATOR_COUNT * OSCILLATOR_STRIDE) as i32;
 
 const STATE_VERSION_KEY: &str = "hu_state_version";
-const STATE_VERSION: u32 = 2;
+const STATE_VERSION: u32 = 7;
 const PRESET_NAME_KEY: &str = "hyacinth_ultra_preset";
 
 pub(crate) fn engine_target(lane: usize, engine: Engine, param: usize) -> Option<usize> {
@@ -104,7 +178,7 @@ pub(crate) fn engine_target_is_output(engine: Engine, parameter: usize) -> bool 
 }
 
 pub(crate) fn engine_has_internal_voices(engine: Engine) -> bool {
-    matches!(engine, Engine::Percolation | Engine::Ubiquitin)
+    matches!(engine, Engine::Percolation | Engine::Ubiquitin | Engine::Quadrature)
 }
 
 /// These are the models' manual tuning controls. In MIDI mode their pitch is
@@ -120,6 +194,10 @@ pub(crate) fn engine_target_needs_free_mode(engine: Engine, parameter: usize) ->
             | (Engine::Excitable, 6)
             | (Engine::Soliton, 5)
             | (Engine::Learning, 0)
+            | (Engine::Katana, 2)
+            | (Engine::Soda, 0)
+            | (Engine::Glasswork, 1)
+            | (Engine::Elasticized, 7)
     )
 }
 
@@ -236,6 +314,8 @@ pub struct LfoControls {
     pub shape: IntParam,
     #[id = "hu_lfo_retrigger"]
     pub retrigger: BoolParam,
+    #[id = "hu_lfo_phase"]
+    pub start_phase: FloatParam,
     #[id = "hu_lfo_sync"]
     pub sync: BoolParam,
     #[id = "hu_lfo_beats"]
@@ -247,9 +327,10 @@ impl Default for LfoControls {
         Self {
             hz: skewed("Rate", 1.0, 0.01, 40.0).with_unit(" Hz"),
             shape: choices("Shape", 0, &LFO_SHAPES),
+            start_phase: linear("Start phase", 0., 0., 360.).with_unit("°"),
             retrigger: BoolParam::new("MIDI retrigger", false),
             sync: BoolParam::new("Tempo sync", false),
-            beats: skewed("Beats per cycle", 1.0, 0.0625, 32.0),
+            beats: skewed("Beats per cycle", 1.0, 0.0625, 32.0).with_value_to_string(Arc::new(surprise_controls::motion::beat_label)),
         }
     }
 }
@@ -264,11 +345,27 @@ pub struct FilterControls {
     pub cutoff: FloatParam,
     #[id = "hu_filter_resonance"]
     pub resonance: FloatParam,
+    #[id="hu_filter_temporal"] pub temporal_mode: BoolParam,
+    #[nested(group="Temporal")] pub temporal: surprise_controls::TemporalControls,
+    #[id="hu_filter_gravity"] pub gravity_mode: BoolParam,
+    #[nested(group="Gravity")] pub gravity: surprise_controls::GravityControls,
+    #[id="hu_filter_thermal"] pub thermal_mode: BoolParam,
+    #[nested(group="Thermal")] pub thermal: surprise_controls::ThermalControls,
+    #[id="hu_filter_surprise"] pub surprise_mode: BoolParam,
+    #[nested(group="Surprise")] pub surprise: surprise_controls::SurpriseControls,
 }
 
 impl Default for FilterControls {
     fn default() -> Self {
         Self {
+            temporal_mode: BoolParam::new("Temporal",false),
+            temporal: Default::default(),
+            gravity_mode: BoolParam::new("Gravity",false),
+            gravity: Default::default(),
+            thermal_mode: BoolParam::new("Thermal",false),
+            thermal: Default::default(),
+            surprise_mode: BoolParam::new("Surprise",false),
+            surprise: Default::default(),
             enabled: BoolParam::new("Filter enabled", false),
             kind: choices("Filter mode", 0, &FILTER_LABELS),
             cutoff: skewed("Cutoff", 12_000.0, 20.0, 20_000.0).with_unit(" Hz"),
@@ -279,6 +376,9 @@ impl Default for FilterControls {
 
 #[derive(Params)]
 pub struct ModRoute {
+    #[id="hu_mod_spectral_target"]
+    pub spectral_target:IntParam,
+    #[id="motion_source"] pub motion_source: IntParam,
     #[id = "hu_mod_source"]
     pub source: IntParam,
     #[id = "hu_mod_target"]
@@ -292,20 +392,24 @@ pub struct ModRoute {
 impl Default for ModRoute {
     fn default() -> Self {
         Self {
-            source: choices("Source", 0, &SOURCE_LABELS),
-            target: choices("Destination", 0, &TARGET_LABELS),
+            spectral_target:IntParam::new("Spectral destination",0,IntRange::Linear{min:0,max:72}),
+            motion_source: IntParam::new("Macro / Seq source",0,IntRange::Linear{min:0,max:6}).with_value_to_string(crate_motion_labels()),
+            source: choices("Source", 0, &SOURCE_LABELS[..9]),
+            target: choices("Destination", 0, &TARGET_LABELS[..SPECTRAL_TARGET_START]),
             engine_target: engine_target_param(),
-            amount: percent(linear("Depth", 0.0, -1.0, 1.0)),
+            amount: percent(linear("Depth", 1.0, -1.0, 1.0)),
         }
     }
 }
 
 impl ModRoute {
+    pub(crate) fn target_index(&self)->usize {if self.spectral_target.value()>0{SPECTRAL_TARGET_START+self.spectral_target.value()as usize-1}else{self.target.value()as usize}}
+    pub(crate) fn source_index(&self)->usize {if self.motion_source.value()>0 {8+self.motion_source.value()as usize}else{self.source.value()as usize}}
     pub(crate) fn is_empty(&self) -> bool {
-        self.source.value() == 0
+        self.spectral_target.value()==0 && self.motion_source.value() == 0 && self.source.value() == 0
             && self.target.value() == 0
             && self.engine_target.value() == 0
-            && self.amount.value() == 0.
+            && matches!(self.amount.value(), 0.0 | 1.0)
     }
 }
 
@@ -339,6 +443,7 @@ impl Default for RingControls {
 
 #[derive(Params)]
 pub struct UltraControls {
+    #[nested(group="Macros and Seq")] pub motion: surprise_controls::motion::Controls,
     // The original parameters, including the board and engine seeds, keep
     // exactly the same IDs in lane A so old rack and patch automation survives.
     #[nested(group = "Engine A")]
@@ -381,6 +486,7 @@ impl Default for UltraControls {
             engine_c: Arc::default(),
             oscillators: std::array::from_fn(OscillatorControls::new),
             envelopes: std::array::from_fn(|_| Default::default()),
+            motion: Default::default(),
             lfos: std::array::from_fn(|_| Default::default()),
             filters: std::array::from_fn(|_| Default::default()),
             routes: std::array::from_fn(|_| Default::default()),
@@ -388,7 +494,7 @@ impl Default for UltraControls {
             ring: std::array::from_fn(|_| Default::default()),
             filter_order: choices("Filter connection", 0, &["Parallel", "A → B", "B → A"]),
             master: percent(linear("Master level", 1.0, 0.0, 1.0)),
-            bypass: BoolParam::new("Bypass Hyacinth Ultra", false),
+            bypass: BoolParam::new("Bypass Original Hyacinth", false),
             preset_name: RwLock::default(),
             state_version: RwLock::new(STATE_VERSION),
         }
@@ -402,12 +508,22 @@ impl UltraControls {
 
     /// Available cross-module destinations. Engine identity is encoded in
     /// each target so replacing an oscillator never retargets an old cable.
+
+    pub fn modulation_target_available(&self,target:usize)->bool{
+        if (FILTER_TARGET_START..FILTER_TARGET_START+4).contains(&target){return self.filters[(target-FILTER_TARGET_START)/2].spectral_kind().is_none();}
+        if target<SPECTRAL_TARGET_START{return true;}
+        let id=target-SPECTRAL_TARGET_START;if id>=72{return false;}
+        let bank=id/36;let kind=id%36/9;let parameter=id%9;
+        let actual=self.filters[bank].spectral_kind().map(|kind|match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>1,surprise_dsp::Kind::Gravity=>2,surprise_dsp::Kind::Temporal=>3});
+        actual==Some(kind)&&!(kind==2&&parameter==8)
+    }
     pub fn rack_targets(&self) -> Vec<(u32, String)> {
         use mirror_rack_modulation::{ENGINE_TARGET_BASE, FM_INPUT_BASE};
         let mut targets: Vec<_> = TARGET_LABELS
             .iter()
             .enumerate()
             .skip(1)
+            .filter(|(id,_)|self.modulation_target_available(*id))
             .map(|(index, label)| (index as u32, (*label).to_owned()))
             .collect();
         for lane in 0..3 {
@@ -440,23 +556,50 @@ pub type HyacinthUltraControls = UltraControls;
 /// two new engines' board state. This also clears any previous Ultra patch
 /// when a host recalls an older session into the same existing instance.
 pub fn restore_legacy_defaults(state: &mut PluginState, prefix: &str) {
+    for index in 1..=4 {
+        if state.params.contains_key(&format!("{prefix}hu_lfo_retrigger_{index}")) {
+            state.params.entry(format!("{prefix}hu_lfo_phase_{index}")).or_insert(ParamValue::F32(0.));
+        }
+    }
+
     let version_key = format!("{prefix}{STATE_VERSION_KEY}");
-    let version = state.fields.get(&version_key);
+    let version_value = state.fields.get(&version_key).cloned();
+    let version = version_value.as_ref();
     if version
         .and_then(|version| version.parse::<u32>().ok())
         .is_some_and(|version| version >= STATE_VERSION)
     {
         return;
     }
+    let had_state=state.params.keys().any(|key|key.starts_with(prefix));
+    surprise_controls::restore_window_defaults(state,prefix);
+    // Recent Ultra patches already have the current engine defaults. Only
+    // initialize the newly added filter overrides when migrating their schema.
+    if version.and_then(|v|v.parse::<u32>().ok()).is_some_and(|v|v>=2) {
+        for filter in 1..=2 {
+            state.params.entry(format!("{prefix}hu_filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{prefix}hu_filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{prefix}hu_filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));
+            state.params.entry(format!("{prefix}hu_filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));
+        }
+        state.fields.insert(version_key,STATE_VERSION.to_string());
+        return;
+    }
     // Older Hyacinth state used Memory when the engine key was omitted.
     // A rack with no Hyacinth state can still initialize a fresh Learning lane.
-    if state.params.keys().any(|key| key.starts_with(prefix))
+    if had_state
         || state.fields.keys().any(|key| key.starts_with(prefix))
     {
         state
             .params
             .entry(format!("{prefix}engine"))
             .or_insert(ParamValue::I32(Engine::Memory as i32));
+    }
+    for filter in 1..=2 {
+        state.params.entry(format!("{prefix}hu_filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{prefix}hu_filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{prefix}hu_filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{prefix}hu_filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));
     }
     if version.is_some() {
         // V1 destination automation keeps its original range and parameter ID.
@@ -553,7 +696,7 @@ mod tests {
                 ParamValue::I32(0)
             ));
         }
-        assert_eq!(state.fields["h1_hu_state_version"], "2");
+        assert_eq!(state.fields["h1_hu_state_version"], "7");
     }
 
     #[test]
@@ -598,7 +741,7 @@ mod tests {
         ));
         assert!(state.fields.contains_key("h1_osc_b_modular_patch_v1"));
         assert!(state.fields.contains_key("h1_osc_c_engine_seeds"));
-        assert_eq!(state.fields["h1_hu_state_version"], "2");
+        assert_eq!(state.fields["h1_hu_state_version"], "7");
         assert!(matches!(
             state.params["h1_engine"],
             ParamValue::I32(engine) if engine == Engine::Memory as i32
@@ -608,6 +751,26 @@ mod tests {
         state.params.clear();
         restore_legacy_defaults(&mut state, "h1_");
         assert!(state.params.is_empty());
+    }
+
+    #[test]
+    fn gravity_sessions_keep_their_selection_when_temporal_is_added(){
+        let mut state=PluginState{version:"0.8.0".into(),params:BTreeMap::from([("h1_hu_filter_gravity_1".into(),ParamValue::Bool(true))]),fields:BTreeMap::from([("h1_hu_state_version".into(),"5".into())])};restore_legacy_defaults(&mut state,"h1_");assert!(matches!(state.params["h1_hu_filter_gravity_1"],ParamValue::Bool(true)));assert!(matches!(state.params["h1_hu_filter_temporal_1"],ParamValue::Bool(false)));assert!(!state.params.contains_key("h1_engine"));assert_eq!(state.fields["h1_hu_state_version"],"7");
+    }
+
+    #[test]
+    fn thermal_sessions_keep_their_selection_when_gravity_is_added(){
+        let mut state=PluginState{version:"0.8.0".into(),params:BTreeMap::from([("h1_hu_filter_thermal_1".into(),ParamValue::Bool(true))]),fields:BTreeMap::from([("h1_hu_state_version".into(),"4".into())])};restore_legacy_defaults(&mut state,"h1_");assert!(matches!(state.params["h1_hu_filter_thermal_1"],ParamValue::Bool(true)));assert!(matches!(state.params["h1_hu_filter_gravity_1"],ParamValue::Bool(false)));assert!(!state.params.contains_key("h1_engine"));assert_eq!(state.fields["h1_hu_state_version"],"7");
+    }
+
+    #[test]
+    fn surprise_sessions_keep_their_selection_when_thermal_is_added() {
+        let mut state=PluginState{version:"0.8.0".into(),params:BTreeMap::from([("h1_hu_filter_surprise_1".into(),ParamValue::Bool(true))]),fields:BTreeMap::from([("h1_hu_state_version".into(),"3".into())])};
+        restore_legacy_defaults(&mut state,"h1_");
+        assert!(matches!(state.params["h1_hu_filter_surprise_1"],ParamValue::Bool(true)));
+        assert!(matches!(state.params["h1_hu_filter_thermal_1"],ParamValue::Bool(false)));
+        assert!(!state.params.contains_key("h1_engine"));
+        assert_eq!(state.fields["h1_hu_state_version"],"7");
     }
 
     #[test]
@@ -666,4 +829,48 @@ mod tests {
         assert_eq!(restored.slots[0].engine, Engine::Memory as usize);
         assert!(ultra.engine(1).board.snapshot().is_none());
     }
+}
+
+impl FilterControls{
+    pub fn prediction_modulated(&self,offsets:&[f32])->surprise_dsp::Settings {
+        if self.temporal_mode.value(){surprise_controls::modulated_settings(self.temporal.settings(),&self.temporal.floats(),&offsets[27..36])}
+        else if self.gravity_mode.value(){surprise_controls::modulated_settings(self.gravity.settings(),&self.gravity.floats(),&offsets[18..27])}
+        else if self.thermal_mode.value(){surprise_controls::modulated_settings(self.thermal.settings(),&self.thermal.floats(),&offsets[9..18])}
+        else{surprise_controls::modulated_settings(self.surprise.settings(),&self.surprise.floats(),&offsets[..9])}
+    }
+
+    pub fn spectral_window(&self)->surprise_dsp::Window {
+        let index=if self.temporal_mode.value(){self.temporal.window.value()}else if self.gravity_mode.value(){self.gravity.window.value()}else if self.thermal_mode.value(){self.thermal.window.value()}else{self.surprise.window.value()};
+        surprise_dsp::Window::from_index(index)
+    }
+    pub fn spectral_kind(&self)->Option<surprise_dsp::Kind>{surprise_dsp::Kind::from_flags(self.surprise_mode.value(),self.thermal_mode.value(),self.gravity_mode.value(),self.temporal_mode.value())}
+}
+
+fn crate_motion_labels()->Arc<dyn Fn(i32)->String + Send + Sync>{Arc::new(|i|surprise_controls::motion::LABELS[i.clamp(0,6)as usize].into())}
+
+#[cfg(test)]
+mod spectral_modulation_tests {
+ use super::*;
+ #[test] fn every_spectral_control_accepts_offsets_without_changing_host_values(){
+  let controls=FilterControls::default();
+  for (kind,mode) in [(0,&controls.surprise_mode),(1,&controls.thermal_mode),(2,&controls.gravity_mode),(3,&controls.temporal_mode)] {
+   unsafe{mode.as_ptr().set_normalized_value(1.);}
+   let params:Vec<_>=match kind {0=>controls.surprise.floats().to_vec(),1=>controls.thermal.floats().to_vec(),2=>controls.gravity.floats().to_vec(),_=>controls.temporal.floats().to_vec()};
+   for (i,p) in params.iter().enumerate(){
+    unsafe{p.as_ptr().set_normalized_value(0.25);}
+    let mut offsets=[0.;36];offsets[kind*9+i]=0.5;
+    let settings=controls.prediction_modulated(&offsets);
+    let actual=match kind{0=>settings.params.0[i],1=>settings.thermal.unwrap().0[i],2=>settings.gravity.unwrap().0[i],_=>settings.temporal.unwrap().0[i]};
+    assert!((actual-p.preview_plain(0.75)as f64).abs()<1e-5,"kind {kind}, parameter {i}");
+    assert!((p.unmodulated_normalized_value()-0.25).abs()<1e-6);
+   }
+   unsafe{mode.as_ptr().set_normalized_value(0.);}
+  }
+ }
+ #[test]fn spectral_routes_keep_legacy_destination_ranges(){
+  let route=ModRoute::default();
+  assert_eq!(route.target.preview_plain(1.),27);
+  unsafe{route.spectral_target.as_ptr().set_normalized_value(route.spectral_target.preview_normalized(72));}
+  assert_eq!(route.target_index(),SPECTRAL_TARGET_START+71);
+ }
 }

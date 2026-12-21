@@ -315,6 +315,7 @@ impl Preset {
         Ok(path)
     }
 }
+// Retain the existing library across the Color Distortion Original rename.
 pub fn preset_directory() -> PathBuf {
     #[cfg(target_os = "macos")]
     {

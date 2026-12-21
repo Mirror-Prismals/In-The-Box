@@ -8,12 +8,11 @@ use baseview::{PhySize, Window};
 use egui::FullOutput;
 use egui_wgpu::{
     wgpu::{
-        Color, CommandEncoderDescriptor, Extent3d, Instance, InstanceDescriptor,
-        RenderPassColorAttachment, RenderPassDescriptor, Surface, SurfaceConfiguration,
-        SurfaceTargetUnsafe, TextureDescriptor, TextureDimension, TextureUsages, TextureView,
-        TextureViewDescriptor,
+        Color, CommandEncoderDescriptor, Extent3d, RenderPassColorAttachment, RenderPassDescriptor,
+        Surface, SurfaceConfiguration, SurfaceTargetUnsafe, TextureDescriptor, TextureDimension,
+        TextureUsages, TextureView, TextureViewDescriptor,
     },
-    RenderState, RendererOptions, ScreenDescriptor, WgpuError,
+    RenderState, RendererOptions, ScreenDescriptor,
 };
 use raw_window_handle::{HasRawDisplayHandle, HasRawWindowHandle};
 use raw_window_handle_06::{
@@ -62,8 +61,50 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(window: &Window, config: GraphicsConfig) -> Result<Self, WgpuError> {
-        let instance = Instance::new(&InstanceDescriptor::default());
+    pub fn new(
+        window: &Window,
+        config: GraphicsConfig,
+        size: PhySize,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        // A DAW can bring its own d3dcompiler_47.dll. Live 10's FXC rejects
+        // Shader Model 5.1 during DX12 device creation. Keep the host DLLs
+        // untouched and try independent wgpu instances for this editor only.
+        #[cfg(target_os = "windows")]
+        if let egui_wgpu::WgpuSetup::CreateNew(setup) = &config.wgpu_options.wgpu_setup {
+            use egui_wgpu::wgpu::{Backends, Instance};
+            if setup.native_adapter_selector.is_none() {
+                let enabled =
+                    setup.instance_descriptor.backends & Instance::enabled_backend_features();
+                let mut errors = Vec::new();
+                for backend in [Backends::VULKAN, Backends::DX12, Backends::GL] {
+                    if !enabled.contains(backend) {
+                        continue;
+                    }
+                    let mut attempt = config.clone();
+                    let mut options = setup.clone();
+                    options.instance_descriptor.backends = backend;
+                    attempt.wgpu_options.wgpu_setup = options.into();
+                    match Self::try_new(window, attempt, size) {
+                        Ok(renderer) => return Ok(renderer),
+                        Err(err) => errors.push(format!("{backend:?}: {err}")),
+                    }
+                }
+                return Err(format!(
+                    "No usable graphics backend ({enabled:?}): {}",
+                    errors.join("; ")
+                )
+                .into());
+            }
+        }
+        Self::try_new(window, config, size)
+    }
+
+    fn try_new(
+        window: &Window,
+        config: GraphicsConfig,
+        size: PhySize,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let instance = pollster::block_on(config.wgpu_options.wgpu_setup.new_instance());
 
         let raw_display_handle = window.raw_display_handle();
         let raw_window_handle = window.raw_window_handle();
@@ -88,12 +129,12 @@ impl Renderer {
                 raw_window_handle::RawDisplayHandle::Windows(_) => {
                     raw_window_handle_06::RawDisplayHandle::Windows(WindowsDisplayHandle::new())
                 }
-                _ => todo!(),
+                _ => return Err("Unsupported editor window handle".into()),
             },
             raw_window_handle: match raw_window_handle {
                 raw_window_handle::RawWindowHandle::AppKit(handle) => {
                     raw_window_handle_06::RawWindowHandle::AppKit(AppKitWindowHandle::new(
-                        NonNull::new(handle.ns_view).unwrap(),
+                        NonNull::new(handle.ns_view).ok_or("Missing NSView")?,
                     ))
                 }
                 raw_window_handle::RawWindowHandle::Xlib(handle) => {
@@ -103,22 +144,23 @@ impl Renderer {
                 }
                 raw_window_handle::RawWindowHandle::Xcb(handle) => {
                     raw_window_handle_06::RawWindowHandle::Xcb(XcbWindowHandle::new(
-                        NonZeroU32::new(handle.window).unwrap(),
+                        NonZeroU32::new(handle.window).ok_or("Missing XCB window")?,
                     ))
                 }
                 raw_window_handle::RawWindowHandle::Win32(handle) => {
-                    let mut raw_handle =
-                        Win32WindowHandle::new(NonZeroIsize::new(handle.hwnd as isize).unwrap());
+                    let mut raw_handle = Win32WindowHandle::new(
+                        NonZeroIsize::new(handle.hwnd as isize).ok_or("Missing editor HWND")?,
+                    );
 
                     raw_handle.hinstance = NonZeroIsize::new(handle.hinstance as isize);
 
                     raw_window_handle_06::RawWindowHandle::Win32(raw_handle)
                 }
-                _ => todo!(),
+                _ => return Err("Unsupported editor window handle".into()),
             },
         };
 
-        let surface = unsafe { instance.create_surface_unsafe(target) }.unwrap();
+        let surface = unsafe { instance.create_surface_unsafe(target) }?;
 
         let msaa_samples = config.renderer_options.msaa_samples;
 
@@ -129,7 +171,7 @@ impl Renderer {
             config.renderer_options,
         ))?);
 
-        Ok(Self {
+        let mut renderer = Self {
             render_state: state,
             surface,
             config,
@@ -137,7 +179,13 @@ impl Renderer {
             msaa_samples,
             width: 0,
             height: 0,
-        })
+        };
+        // Prove the swapchain can be created before committing to a backend.
+        // Some Windows sessions can create the device but cannot present.
+        if cfg!(target_os = "windows") && size.width > 0 && size.height > 0 {
+            renderer.resize_and_generate_msaa_view(size.width, size.height)?;
+        }
+        Ok(renderer)
     }
 
     pub fn max_texture_side(&self) -> usize {
@@ -148,7 +196,7 @@ impl Renderer {
             .max_texture_dimension_2d as usize
     }
 
-    fn configure_surface(&self, width: u32, height: u32) {
+    fn configure_surface(&self, width: u32, height: u32) -> Result<(), Box<dyn std::error::Error>> {
         let usage = TextureUsages::RENDER_ATTACHMENT;
 
         let mut surf_config = SurfaceConfiguration {
@@ -159,7 +207,7 @@ impl Renderer {
             ..self
                 .surface
                 .get_default_config(&self.render_state.adapter, width, height)
-                .expect("Unsupported surface")
+                .ok_or("Unsupported surface")?
         };
 
         if let Some(desired_maximum_frame_latency) =
@@ -168,17 +216,36 @@ impl Renderer {
             surf_config.desired_maximum_frame_latency = desired_maximum_frame_latency;
         }
 
-        self.surface
-            .configure(&self.render_state.device, &surf_config);
+        // wgpu's default validation handler panics. Contain configuration
+        // failures here, outside the audio path and before the Win32 callback.
+        use egui_wgpu::wgpu::ErrorFilter;
+        let device = &self.render_state.device;
+        device.push_error_scope(ErrorFilter::Validation);
+        device.push_error_scope(ErrorFilter::Internal);
+        device.push_error_scope(ErrorFilter::OutOfMemory);
+        self.surface.configure(device, &surf_config);
+        let mut failure = None;
+        for _ in 0..3 {
+            if let Some(err) = pollster::block_on(device.pop_error_scope()) {
+                failure = Some(err);
+            }
+        }
+        match failure {
+            Some(err) => Err(err.into()),
+            None => Ok(()),
+        }
     }
 
-    fn resize_and_generate_msaa_view(&mut self, width: u32, height: u32) {
+    fn resize_and_generate_msaa_view(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let render_state = self.render_state.as_ref();
 
+        self.configure_surface(width, height)?;
         self.width = width;
         self.height = height;
-
-        self.configure_surface(width, height);
 
         let texture_format = render_state.target_format;
 
@@ -203,6 +270,7 @@ impl Renderer {
                     .create_view(&TextureViewDescriptor::default()),
             );
         }
+        Ok(())
     }
 
     pub fn render(
@@ -260,7 +328,12 @@ impl Renderer {
             || self.height != canvas_height
             || (self.msaa_samples > 1 && self.msaa_texture_view.is_none())
         {
-            self.resize_and_generate_msaa_view(canvas_width, canvas_height);
+            if self
+                .resize_and_generate_msaa_view(canvas_width, canvas_height)
+                .is_err()
+            {
+                return;
+            }
         }
 
         let output_frame = { self.surface.get_current_texture() };
@@ -270,7 +343,7 @@ impl Renderer {
             Err(err) => match (self.config.wgpu_options.on_surface_error)(err) {
                 egui_wgpu::SurfaceErrorAction::SkipFrame => return,
                 egui_wgpu::SurfaceErrorAction::RecreateSurface => {
-                    self.configure_surface(self.width, self.height);
+                    self.width = 0; // Reconfigure on the next frame.
                     return;
                 }
             },

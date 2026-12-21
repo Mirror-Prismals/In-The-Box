@@ -1,0 +1,12 @@
+{
+  "source_sha256": "da35d8d937662668d88bd589b3762db7e86795f342241b63842b824e442b44ce",
+  "sample_rate": 48000,
+  "frames": 245760,
+  "cases": [
+    "Prism",
+    "Shatter",
+    "Reverse",
+    "Liquid",
+    "Automation"
+  ]
+}

@@ -1,0 +1,15 @@
+[package]
+name = "mirror-mod-api"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = ["projection"]
+projection = ["dep:serde_json"]
+
+[dependencies]
+serde_json = { version = "=1.0.145", optional = true }

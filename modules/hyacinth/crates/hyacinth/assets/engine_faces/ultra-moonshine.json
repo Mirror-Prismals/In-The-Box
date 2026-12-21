@@ -1,0 +1,46 @@
+{
+  "name": "moonshine",
+  "source": "Hyacinth Ultra.blend",
+  "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+  "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+  "geometry_and_cameras_unchanged": true,
+  "saved_scene_structure_verified": true,
+  "lighting_unchanged": true,
+  "roughness_and_coat_unchanged": true,
+  "blender": "5.0.1",
+  "paint_srgb": {
+    "chassis": [
+      75,
+      135,
+      183
+    ],
+    "panel": [
+      37,
+      87,
+      137
+    ],
+    "inlay": [
+      43,
+      104,
+      165
+    ],
+    "tape": [
+      147,
+      188,
+      224
+    ]
+  },
+  "finish": "coated satin metal",
+  "faceplate": {
+    "file": "ultra-moonshine.png",
+    "width": 2160,
+    "height": 1470,
+    "sha256": "b9859f5994b66a84c2bd1c8dd284fa54b0a2ae1402157401b8cd569cb0adc4ac"
+  },
+  "knob": {
+    "file": "ultra-knob-moonshine.png",
+    "width": 384,
+    "height": 384,
+    "sha256": "8d161ad3265ea69435981cf1f165ae85486989053e848556fcd150b63d144a98"
+  }
+}

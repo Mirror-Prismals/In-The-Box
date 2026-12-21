@@ -100,6 +100,7 @@ pub fn from_current(c: &Controls, e: Engine, preview: Option<&[Option<f32>; 24]>
         .copied()
         .unwrap_or(s.seed);
     let params = plain_values(Settings {
+                    rate_lock: c.rate_lock.value(),
         voices: 0,
         voice_amp: None,
         free_note: None,

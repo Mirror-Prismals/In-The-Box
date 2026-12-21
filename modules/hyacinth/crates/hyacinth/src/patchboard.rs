@@ -235,6 +235,7 @@ pub fn show(
             let _ = bus
                 .commands
                 .push(worker::Command::Configure(worker::Settings {
+                    rate_lock: c.rate_lock.value(),
                     voices: c.voices.value() as usize,
                     voice_amp: None,
                     free_note: Some(c.free_note.value() as u8),

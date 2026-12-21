@@ -1,0 +1,7 @@
+{
+  "engine": "User-supplied Quadrature Pythonista instrument, preserved in Quadrature.py",
+  "compressor": "https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/audio/DynamicsCompressorKernel.cpp",
+  "reference_sha256": "dc71f6c091d935f7755fedd9436cba741c8494505a0cce0a32317adb191da3f6",
+  "fixtures": "Local macOS WKWebView OfflineAudioContext, 48 kHz. compressor every 32 samples; full engine and all five source spectra every 16 samples from 36000..44000.",
+  "boundaries": "Native oscillator math and f64 filter state preserve the source signal graph; Web Audio node scheduling/float/wavetable details are tolerance-tested, not claimed bit identical."
+}

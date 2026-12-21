@@ -185,6 +185,7 @@ struct ActiveRoute {
 }
 
 pub(crate) struct RenderSettings {
+    motion: surprise_controls::motion::Config,
     engines: [EngineSettings; 3],
     envelopes: [EnvelopeConfig; 4],
     lfos: [LfoConfig; 4],
@@ -198,7 +199,11 @@ pub(crate) struct Runtime {
     lanes: [Lane; 3],
     span: u64,
     modulator: Modulator,
+    motion: surprise_controls::motion::Runtime,
+    motion_sr: f32,
     filters: FilterRack<3>,
+    bypass_input:surprise_dsp::Delay,
+    filter_latency:usize,
     previous: [[f32; 2]; 3],
     fm: [f32; 6],
     ring_mix: [f32; 3],
@@ -232,12 +237,17 @@ impl Runtime {
         1.0 - self.bypass
     }
 
-    pub(crate) fn new(sr: f32, c: &UltraControls) -> Self {
+    pub(crate) fn new(sr:f32,c:&UltraControls)->Self{Self::new_mode(sr,c,true)}
+    pub(crate) fn new_mode(sr:f32,c:&UltraControls,offline:bool)->Self{Self::new_config(sr,c,offline,surprise_dsp::HOP)}
+    pub(crate) fn new_config(sr:f32,c:&UltraControls,offline:bool,maximum_block:usize)->Self{
         Self {
             lanes: std::array::from_fn(|i| Lane::new(sr, &c.oscillators[i])),
             span: 0,
             modulator: Modulator::new(sr),
-            filters: FilterRack::new(sr),
+            motion: Default::default(),
+            motion_sr: sr,
+            filters:FilterRack::with_configuration(sr,offline,maximum_block,std::array::from_fn(|i|c.filters[i].surprise.meter.clone())),
+            bypass_input:surprise_dsp::Delay::new(surprise_dsp::MAX_LATENCY),filter_latency:0,
             previous: [[0.; 2]; 3],
             fm: [0.; 6],
             ring_mix: std::array::from_fn(|i| c.oscillators[i].effective_ring_amount(0.0)),
@@ -257,18 +267,22 @@ impl Runtime {
             peaks: [0.; 3],
         }
     }
+    pub(crate) fn prediction_latency(&self,c:&UltraControls)->u32{self.filters.latency_samples_with_windows(c.filters.each_ref().map(|f|f.spectral_kind()),c.filters.each_ref().map(|f|f.spectral_window()),c.filter_order.value()as u8)as u32}
+    pub(crate) fn reset_prediction(&mut self){self.filters.reset_prediction();self.bypass_input.clear();}
     pub(crate) fn reset(&mut self, c: &UltraControls) {
         for (lane, p) in self.lanes.iter_mut().zip(&c.oscillators) {
             lane.reset(p);
         }
         self.modulator.reset();
         self.filters.reset();
+        self.bypass_input.clear();self.filter_latency=0;
         self.previous = [[0.; 2]; 3];
         self.fm = [0.; 6];
         self.ring_mix = std::array::from_fn(|i| c.oscillators[i].effective_ring_amount(0.0));
         self.ring_sources = std::array::from_fn(|i| c.oscillators[i].ring_source_index(i));
         self.ring_old_sources = self.ring_sources;
         self.ring_source_mix = [1.; 3];
+        self.motion=Default::default();
         self.sources = [0.; LOCAL_SOURCE_COUNT];
         self.rack_signals.fill(0.);
         self.head_tick = 0;
@@ -305,6 +319,7 @@ impl Runtime {
                 hz: modulated_knob(&p.hz, offset[0]),
                 shape: p.shape.value() as u8,
                 retrigger: p.retrigger.value(),
+                start_phase: p.start_phase.value(),
                 sync: p.sync.value(),
                 beats: modulated_knob(&p.beats, offset[1]),
             }
@@ -330,6 +345,7 @@ impl Runtime {
         let (envelopes, lfos) =
             Self::modulator_settings(c, &[0.; TARGET_LABELS.len() - ENVELOPE_TARGET_START]);
         let mut settings = RenderSettings {
+            motion: surprise_controls::motion::Config::new(&c.motion),
             engines: std::array::from_fn(|i| {
                 EngineSettings::read(&c.oscillators[i].engine, Some(self.span))
             }),
@@ -404,6 +420,7 @@ impl Runtime {
         } else {
             (settings.envelopes, settings.lfos)
         };
+        self.sources[34..40].copy_from_slice(&self.motion.frame(&settings.motion,self.motion_sr,tempo));
         self.sources[..10].copy_from_slice(&self.modulator.frame(input, &env, &lfo, tempo));
         // Numeric color sources are the previous control sample: feedback has
         // an explicit delay, independent of destination and oscillator order.
@@ -518,6 +535,7 @@ impl Runtime {
             FilterConfig {
                 enabled: p.enabled.value(),
                 mode: p.mode(),
+                prediction:p.prediction_modulated(&dest[crate::ultra_params::SPECTRAL_TARGET_START+i*36..crate::ultra_params::SPECTRAL_TARGET_START+(i+1)*36]),
                 cutoff: (if cutoff_offset == 0. {
                     p.cutoff.value()
                 } else {
@@ -528,6 +546,7 @@ impl Runtime {
             }
         });
         let routes = std::array::from_fn(|i| c.oscillators[i].route.value() as u8);
+        let filter_latency=self.prediction_latency(c)as usize;if filter_latency!=self.filter_latency{self.bypass_input.clear();self.filter_latency=filter_latency;}let delayed_input=self.bypass_input.frame(input,filter_latency);
         let sum = self
             .filters
             .process(signals, routes, c.filter_order.value() as u8, configs);
@@ -535,7 +554,7 @@ impl Runtime {
             ((c.master.value() + dest[29]).clamp(0., 1.) - self.master) * self.master_smooth;
         self.bypass += ((if c.bypass.value() { 1. } else { 0. }) - self.bypass).clamp(-step, step);
         let output = std::array::from_fn(|i| {
-            let x = sum[i] * self.master * (1. - self.bypass) + input[i] * self.bypass;
+            let x = sum[i] * self.master * (1. - self.bypass) + delayed_input[i] * self.bypass;
             if x.is_finite() {
                 x
             } else {
@@ -549,6 +568,8 @@ impl Runtime {
     fn update_rack_signals(&mut self, c: &UltraControls, raw: [[f32; 2]; 3], output: [f32; 2]) {
         use mirror_rack_modulation as rack;
         self.rack_signals[rack::ENV..rack::ENV + 4].copy_from_slice(&self.sources[..4]);
+        self.rack_signals[rack::MACRO..rack::MACRO+4].copy_from_slice(&self.sources[34..38]);
+        self.rack_signals[rack::SEQ..rack::SEQ+2].copy_from_slice(&self.sources[38..40]);
         self.rack_signals[rack::LFO..rack::LFO + 4].copy_from_slice(&self.sources[4..8]);
         self.rack_signals[rack::INPUT_AMPLITUDE] = self.sources[8];
         self.rack_signals[rack::INPUT_PITCH] = self.sources[9];
@@ -671,12 +692,14 @@ pub struct ColorDistortionUltra {
     pub(crate) controls: Arc<UltraControls>,
     pub(crate) display: Arc<UltraDisplay>,
     runtime: Box<Runtime>,
+    prediction_clock:surprise_dsp::Transport,
 }
 impl Default for ColorDistortionUltra {
     fn default() -> Self {
         let controls = Arc::new(UltraControls::default());
         Self {
             runtime: Box::new(Runtime::new(48000., &controls)),
+            prediction_clock:Default::default(),
             controls,
             display: Arc::new(UltraDisplay::default()),
         }
@@ -684,9 +707,9 @@ impl Default for ColorDistortionUltra {
 }
 impl Plugin for ColorDistortionUltra {
     const NAME: &'static str = if cfg!(feature = "midi-instrument") {
-        "Color Distortion Ultra (midi)"
+        "Color Distortion Original (midi)"
     } else {
-        "Color Distortion Ultra (audio)"
+        "Color Distortion Original (audio)"
     };
     const VENDOR: &'static str = "Mira";
     const URL: &'static str = "https://prismals.net";
@@ -706,6 +729,7 @@ impl Plugin for ColorDistortionUltra {
             .params
             .retain(|id, _| !crate::presets::is_retired_ultra_param(id));
         for filter in 1..=2 {
+            state.params.entry(format!("filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));
             state
                 .params
                 .entry(format!("filter_comb_{filter}"))
@@ -777,7 +801,8 @@ impl Plugin for ColorDistortionUltra {
         if !c.sample_rate.is_finite() || !(8000.0..=768000.0).contains(&c.sample_rate) {
             return false;
         }
-        self.runtime = Box::new(Runtime::new(c.sample_rate, &self.controls));
+        self.runtime = Box::new(Runtime::new_config(c.sample_rate,&self.controls,c.process_mode==ProcessMode::Offline,c.max_buffer_size as usize));
+        self.prediction_clock=Default::default();
         self.display.set_sample_rate(c.sample_rate);
         true
     }
@@ -794,6 +819,7 @@ impl Plugin for ColorDistortionUltra {
         aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let transport=context.transport();if self.prediction_clock.check(transport.playing,transport.pos_samples(),buffer.samples()){self.runtime.reset_prediction();}context.set_latency_samples(self.runtime.prediction_latency(&self.controls));
         let tempo = context.transport().tempo.unwrap_or(120.) as f32;
         let settings = self.runtime.begin_span(&self.controls, &self.display);
         let side = aux.inputs.first_mut().map(|b| b.as_slice());
@@ -892,6 +918,26 @@ mod tests {
         c
     }
     #[test]
+    fn envelope_cutoff_routing_changes_rendered_audio(){
+        fn render(depth:f32)->Vec<f32>{
+            let c=audible(0);
+            unsafe{
+                c.oscillators[0].route.as_ptr().set_normalized_value(c.oscillators[0].route.preview_normalized(1));
+                c.filters[0].enabled.as_ptr().set_normalized_value(1.);
+                c.filters[0].cutoff.as_ptr().set_normalized_value(c.filters[0].cutoff.preview_normalized(120.));
+                c.routes[0].source.as_ptr().set_normalized_value(c.routes[0].source.preview_normalized(1));
+                c.routes[0].target.as_ptr().set_normalized_value(c.routes[0].target.preview_normalized(FILTER_TARGET_START as i32));
+                c.routes[0].amount.as_ptr().set_normalized_value(c.routes[0].amount.preview_normalized(depth));
+            }
+            let mut r=Runtime::new(48000.,&c);r.handle(on(60),&c);
+            (0..12000).map(|_|r.frame([0.;2],&c,120.)[0]).collect()
+        }
+        let dry=render(0.);let modulated=render(0.7);
+        let difference:f32=dry.iter().zip(modulated).map(|(a,b)|(a-b).abs()).sum();
+        assert!(difference>1.,"envelope changed no audio: {difference}");
+    }
+
+    #[test]
     fn zero_modulation_preserves_original_free_audio_exactly() {
         let c = audible(0);
         let mut r = Runtime::new(48000., &c);
@@ -919,6 +965,11 @@ mod tests {
                 7 + 8 * lane_index as i32,
                 IntRange::Linear { min: 0, max: 38 },
             );
+            assert_eq!(mapped.routes[0].amount.value(), 1.);
+            unsafe {
+                let depth = &mapped.routes[0].amount;
+                depth.as_ptr().set_normalized_value(depth.preview_normalized(0.));
+            }
             let mut routed = Runtime::new(8000.0, &mapped);
             let mut reference = Runtime::new(8000.0, &clean);
             routed.handle(on(60), &mapped);
@@ -1573,4 +1624,9 @@ mod ring_tests {
             }
         }
     }
+}
+
+#[cfg(test)]mod motion_tests{
+ use super::*;use nih_plug::prelude::*;
+ #[test]fn new_sources_reach_the_runtime_without_changing_legacy_registers(){let c=UltraControls::default();unsafe{c.motion.macros[0].value.as_ptr().set_normalized_value(1.);c.routes[0].motion_source.as_ptr().set_normalized_value(c.routes[0].motion_source.preview_normalized(1));c.routes[0].target.as_ptr().set_normalized_value(c.routes[0].target.preview_normalized(1));c.routes[0].amount.as_ptr().set_normalized_value(c.routes[0].amount.preview_normalized(0.5));}let mut r=Runtime::new(48000.,&c);let settings=r.prepare_span(&c);assert_eq!(settings.route_count,1);assert_eq!(settings.routes[0].source,35);assert_eq!(settings.routes[0].depth,0.5);for _ in 0..6000{r.frame_with_modulation([0.;2],&c,&settings,120.,&Default::default());}assert!(r.sources[34]>0.999);assert!(r.sources[38]>0.8);assert_eq!(c.routes[0].source.preview_plain(1.),10);assert_eq!(c.routes[0].extended_source.preview_plain(1.),24);}
 }

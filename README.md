@@ -1,49 +1,30 @@
-# In the Box
+# In The Box
 
-In the Box combines Color Distortion Ultra, Hyacinth Ultra, Real Summer and
-Starried in a single plug-in. It registers both **In The Box (Audio)** and
-**In The Box (Midi)** in your host.
+[Download the rack](https://github.com/Mirror-Prismals/In-The-Box/releases/latest) for macOS. The VST3 registers **In The Box (Audio)** and **In The Box (Midi)**. Use two parallel chains of five slots, host external VST3s and route modulation between modules. For example, drag a Color Distortion envelope to a control on another plug-in.
 
-The five-position chain holds two independent Color Distortion Ultra instances,
-Hyacinth Ultra, Real Summer and Starried. Reorder modules with the slot strip or
-Move earlier / Move later controls. Rack presets retain the complete chain;
-individual modules also retain their own preset browsers.
+## Individual plug-ins
 
-Hyacinth Ultra layers three selectable engines with per-oscillator voice limits,
-four envelopes, four LFOs, two filters and phase/ring modulation. Its factory
-sounds use multiple engines and modulation routes. Color Distortion Ultra adds
-three oscillators, envelopes, filters, LFOs and its color-transform controls.
-Real Summer provides tape and transformer saturation with optional true-peak
-limiting. Starried contains the Quantum Walk, Complex Interference and Thermal
-Motion reverbs.
+The rack owns the engines and editors. Each individual release uses this same source, without loading the rack, the other products or the guest host. The downstream repositories pin a rack revision. Make changes here, then update each pin with `tools/individual_mirror.py`.
 
-Use Rack overview to see multiple modules. Drag a source handle onto another
-module's highlighted control, or edit a route in Connections. Cross-module
-routes are saved with the rack, stay attached when modules move, and are removed
-when a connected module is removed or its individual preset is replaced.
+| Plug-in | Build selection | Includes |
+| --- | --- | --- |
+| [Original Hyacinth](https://github.com/Mirror-Prismals/Original-Hyacinth) | hyacinth | Three-engine synthesizer |
+| [Color Distortion Original](https://github.com/Mirror-Prismals/Color-Distortion-Original) | color | Audio and MIDI versions |
+| [Starried](https://github.com/Mirror-Prismals/Starried) | starried | Quantum Walk, Complex Interference and Thermal Motion reverb |
+| [Real Summer](https://github.com/Mirror-Prismals/Real-Summer) | summer | Stereo processor, multitrack master and relay |
 
-## Build
+## Opening older sessions
 
-On macOS, install Python 3.11 or later, Rust 1.92 or later and Xcode Command Line
-Tools. Then run:
+Chorima and Vinyl Sim are unavailable in 0.9.0. Their slots load empty and their connections are disabled. Keep a copy of older projects before saving them in this release. Install Real Summer if your session uses its Master or Relay. The VST3 class IDs for those two now ship exclusively with Real Summer.
+
+## Build on macOS
+
+Use Xcode command line tools, Python 3.11+ and recent stable Rust. Run the commands from the checkout.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 Build.py
+python3 tools/build_individual.py all
 ```
 
-`Cargo.lock` pins the dependencies. The build creates the universal Apple Silicon
-and Intel VST3 at `dist/In the Box.vst3` with a local signature. It does not install
-or launch it. Developer ID signing and notarization of public downloads are
-separate distributor steps. See `BUILD-VST3.md` for the offline source package.
-
-## Source and licenses
-
-Project-authored source and artwork are available under Apache-2.0 unless an
-included component specifies other terms. The distributed VST3 and its
-corresponding first-party source are also offered under GPL-3.0-only; see
-`VST3-RELEASE-LICENSE.txt` and `COPYING`. Dependencies retain their own licenses.
-`release-notices/ThirdPartyNotices` contains their accompanying notices.
-
-The editable Blender scenes, baked images, font and build scripts are included.
-`SOURCES.json` records the original components and artwork provenance.
+Replace `all` with a build selection from the table for one product. Find the locally signed rack under `dist/` and the individual VST3 and CLAP bundles under `dist/Individual/`. Nothing is installed automatically. See [build details](BUILD-VST3.md) for offline builds and licenses.

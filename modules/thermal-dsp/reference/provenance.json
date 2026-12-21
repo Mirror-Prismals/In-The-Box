@@ -1,0 +1,12 @@
+{
+  "source_sha256": "144a89ef126cefb5b08fa22f3786376f927ea0a06b48e64bcd592e1dae80c765",
+  "sample_rate": 48000,
+  "frames": 184320,
+  "cases": [
+    "Solid",
+    "Liquid",
+    "Gas",
+    "Plasma",
+    "Automation"
+  ]
+}

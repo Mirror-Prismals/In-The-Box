@@ -187,7 +187,7 @@ fn filters_accept_lfo_drops_and_blank_space_preserves_partial_routes() {
     let route = &h.panel.controls.routes[1];
     assert_eq!(route.source.value(), 5);
     assert_eq!(Destination::from_route(route), cutoff);
-    assert_eq!(route.amount.value(), 0.25);
+    assert_eq!(route.amount.value(), 1.0);
 }
 
 #[test]
@@ -216,24 +216,6 @@ fn master_envelope_drop_starts_at_full_depth_and_does_not_rewrite_existing_route
     h.accept_edits();
     assert!((h.panel.controls.routes[0].amount.value() - 0.37).abs() < 1e-6);
     assert!(h.panel.controls.routes[1].is_empty());
-}
-
-#[test]
-fn only_envelope_amplitude_drops_use_full_initial_depth() {
-    use crate::ultra_mod_drag::initial_depth;
-    for source in 1..=4 {
-        for target in [1, 3, 5, MASTER_TARGET] {
-            assert_eq!(initial_depth(source, Destination::Rack(target)), 1.0);
-        }
-        for target in [2, 4, 6, FILTER_TARGET_START, FM_TARGET_START] {
-            assert_eq!(initial_depth(source, Destination::Rack(target)), 0.25);
-        }
-    }
-    for source in 5..=8 {
-        for target in [1, 3, 5, MASTER_TARGET] {
-            assert_eq!(initial_depth(source, Destination::Rack(target)), 0.25);
-        }
-    }
 }
 
 #[test]
@@ -286,4 +268,14 @@ fn engine_factory_loads_invalidate_cross_module_cables_only_after_selection() {
         mirror_rack_modulation::ui::take_replacements(&h.ctx),
         vec![2]
     );
+}
+
+#[test]
+fn macro_and_seq_pages_route_their_handles_into_existing_engine_knobs(){
+ let mut h=Harness::new();let target=Destination::Engine(engine_target(0,Engine::Learning,3).unwrap());
+ let knob=destination_position(&h.ctx,target).expect("engine knob");h.click(h.label("Macros"));
+ h.drag_to(9,knob);h.frame(knob,Some(false));h.accept_edits();assert_eq!(h.panel.controls.routes[0].source_index(),9);
+ assert_eq!(h.panel.controls.routes[0].amount.value(),1.0);
+ h.click(h.label("Seq"));h.drag_to(13,knob);h.frame(knob,Some(false));h.accept_edits();
+ assert_eq!(h.panel.controls.routes[1].source_index(),13);assert_eq!(h.panel.controls.routes[0].source_index(),9);
 }

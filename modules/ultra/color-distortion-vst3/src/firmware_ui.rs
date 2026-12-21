@@ -135,7 +135,7 @@ fn toolbar_contents(
                 }
             }
             ui.add(egui::TextEdit::singleline(&mut state.name).desired_width(125.0).hint_text("Preset name"));
-            if ui.button("Save engine").on_hover_text("Saves the selected oscillator. The Ultra preset browser saves the complete patch.").clicked() {
+            if ui.button("Save engine").on_hover_text("Saves the selected oscillator. The Color Distortion Original preset browser saves the complete patch.").clicked() {
                 match Preset::capture(&state.name,c).and_then(|p|p.save(&presets::preset_directory())) {Ok(path)=>{state.message=format!("Saved {}",state.name);state.refresh(c);state.selected=state.entries.iter().position(|e|e.file.as_ref()==Some(&path)).unwrap_or(0);},Err(e)=>state.message=e}
             }
             let user_file=state.entries.get(state.selected).and_then(|e|e.file.clone());

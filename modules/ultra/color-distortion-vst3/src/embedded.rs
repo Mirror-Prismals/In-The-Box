@@ -39,6 +39,8 @@ pub struct EmbeddedUltra {
     tempo: f32,
     add_chain_input: bool,
     last_output: [f32; 2],
+    through:surprise_dsp::Delay,
+    through_latency:usize,
 }
 
 impl EmbeddedUltra {
@@ -70,12 +72,14 @@ impl EmbeddedUltra {
         controls: Arc<UltraControls>,
         display: Arc<EmbeddedUltraDisplay>,
         sample_rate: f32,
-    ) -> Option<Self> {
+    )->Option<Self>{Self::new_with_mode(controls,display,sample_rate,cfg!(test))}
+    pub fn new_with_mode(controls:Arc<UltraControls>,display:Arc<EmbeddedUltraDisplay>,sample_rate:f32,offline:bool)->Option<Self>{Self::new_with_configuration(controls,display,sample_rate,offline,surprise_dsp::HOP)}
+    pub fn new_with_configuration(controls:Arc<UltraControls>,display:Arc<EmbeddedUltraDisplay>,sample_rate:f32,offline:bool,maximum_block:usize)->Option<Self>{
         if !sample_rate.is_finite() || !(8_000.0..=768_000.0).contains(&sample_rate) {
             return None;
         }
         display.set_sample_rate(sample_rate);
-        let runtime = Box::new(Runtime::new(sample_rate, &controls));
+        let runtime = Box::new(Runtime::new_config(sample_rate,&controls,offline,maximum_block));
         Some(Self {
             controls,
             display,
@@ -84,10 +88,14 @@ impl EmbeddedUltra {
             tempo: 120.,
             add_chain_input: false,
             last_output: [0.; 2],
+            through:surprise_dsp::Delay::new(surprise_dsp::MAX_LATENCY),through_latency:0,
         })
     }
 
+    pub fn latency_samples(&self)->u32{self.runtime.prediction_latency(&self.controls)}
+    pub fn reset_filter_learning(&mut self){self.runtime.reset_prediction();self.through.clear();}
     pub fn reset(&mut self) {
+        self.through.clear();self.through_latency=0;
         self.runtime.reset(&self.controls);
         self.display.clear_modulated_knobs();
         self.settings = None;
@@ -134,6 +142,7 @@ impl EmbeddedUltra {
         let mut output = self.runtime.frame_with_modulation(
             input, &self.controls, settings, self.tempo, offsets,
         );
+        let latency=self.latency_samples()as usize;if self.through_latency!=latency{self.through.clear();self.through_latency=latency;}let input=self.through.frame(input,latency);
         if self.add_chain_input {
             let through = self.runtime.unbypassed_gain();
             for (sample, input) in output.iter_mut().zip(input) {

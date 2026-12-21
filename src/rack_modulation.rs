@@ -1,13 +1,22 @@
 //! Connections belong to physical module identities, never chain positions.
 use mirror_rack_modulation::{Offsets, Signals, SOURCE_COUNT};
 use nih_plug::{prelude::*, wrapper::state::ParamValue};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+
+pub fn supports_local(_slot: usize) -> bool { false }
+
+// Physical slots stay reserved so a saved link never targets another module.
+pub fn supported_ports(from: usize, _source: u32, to: usize, _target: u32) -> bool {
+    use crate::rack::{retired, SLOT_COUNT};
+    !retired(from % SLOT_COUNT) && !retired(to % SLOT_COUNT)
+}
 
 pub const ROUTES: usize = 32;
-pub const MODULES: usize = 5;
+pub const MODULES: usize = 2*crate::rack::SLOT_COUNT;
 
 #[derive(Params)]
 pub struct Link {
+    display_offset: AtomicU32,
     #[id = "link_enabled"]
     pub enabled: BoolParam,
     #[id = "link_source_module"]
@@ -26,6 +35,15 @@ pub struct Link {
     pub target_generation: IntParam,
 }
 
+impl Link {
+    pub fn supported_ports(&self) -> bool {
+        supported_ports(
+            self.source_module.value() as usize, self.source.value() as u32,
+            self.target_module.value() as usize, self.target.value() as u32,
+        )
+    }
+}
+
 fn integer(name: &str, max: i32) -> IntParam {
     IntParam::new(name, 0, IntRange::Linear { min: 0, max })
         .hide()
@@ -34,14 +52,15 @@ fn integer(name: &str, max: i32) -> IntParam {
 impl Default for Link {
     fn default() -> Self {
         Self {
+            display_offset: AtomicU32::default(),
             enabled: BoolParam::new("Enable rack connection", false).hide(),
-            source_module: integer("Source module", 4),
+            source_module: integer("Source module", (MODULES-1) as i32),
             source: integer("Source signal", 63),
-            target_module: integer("Destination module", 4),
+            target_module: integer("Destination module", (MODULES-1) as i32),
             target: integer("Destination", 131071),
             depth: FloatParam::new(
                 "Connection depth",
-                0.25,
+                1.,
                 FloatRange::Linear { min: -1., max: 1. },
             ),
             source_generation: integer("Source identity", i32::MAX),
@@ -85,11 +104,22 @@ impl Connections {
     pub fn generations(&self) -> [u32; MODULES] {
         std::array::from_fn(|slot| self.generations[slot].value.value() as u32)
     }
+    pub fn display_routes(&self) -> Vec<(usize, u32, f32)> {
+        let generations = self.generations();
+        self.routes.iter().filter_map(|row| {
+            let source = row.source_module.value() as usize;
+            let target = row.target_module.value() as usize;
+            (row.enabled.value() && row.supported_ports()
+                && generations[source] == row.source_generation.value() as u32
+                && generations[target] == row.target_generation.value() as u32)
+                .then(|| (target, row.target.value() as u32, f32::from_bits(row.display_offset.load(Ordering::Relaxed))))
+        }).collect()
+    }
     pub fn connected(&self, slot: usize) -> (usize, usize) {
         let generations = self.generations();
         let valid = |row: &&Link| {
-            row.enabled.value()
-                && row.source_module.value() != row.target_module.value()
+            row.enabled.value() && row.supported_ports()
+                && (row.source_module.value() != row.target_module.value() || supports_local(row.source_module.value() as usize))
                 && row.source_generation.value() as u32
                     == generations[row.source_module.value() as usize]
                 && row.target_generation.value() as u32
@@ -115,8 +145,9 @@ impl Connections {
     ) -> bool {
         if request.source_slot >= MODULES
             || request.target_slot >= MODULES
-            || request.source_slot == request.target_slot
+            || (request.source_slot == request.target_slot && !supports_local(request.source_slot))
             || request.source >= SOURCE_COUNT as u32
+            || !supported_ports(request.source_slot, request.source, request.target_slot, request.target)
         {
             return false;
         }
@@ -142,6 +173,7 @@ impl Connections {
         };
         let setter = ParamSetter::new(context);
         set(&setter, &row.enabled, false);
+        row.display_offset.store(0, Ordering::Relaxed);
         set(&setter, &row.source_module, request.source_slot as i32);
         set(&setter, &row.target_module, request.target_slot as i32);
         set(&setter, &row.source, request.source as i32);
@@ -156,7 +188,7 @@ impl Connections {
             &row.target_generation,
             request.target_generation as i32,
         );
-        set(&setter, &row.depth, 0.25);
+        set(&setter, &row.depth, 1.);
         set(&setter, &row.enabled, true);
         true
     }
@@ -257,14 +289,17 @@ impl Runtime {
             if source_slot >= MODULES
                 || target_slot >= MODULES
                 || source >= SOURCE_COUNT
+                || !row.supported_ports()
                 || !depth.is_finite()
                 || !enabled[source_slot]
                 || !enabled[target_slot]
                 || row.source_generation.value() as u32 != generations[source_slot]
                 || row.target_generation.value() as u32 != generations[target_slot]
             {
+                row.display_offset.store(0, Ordering::Relaxed);
                 continue;
             }
+            row.display_offset.store((self.previous[source_slot][source] * depth).to_bits(), Ordering::Relaxed);
             self.active[self.count] = Active {
                 source_slot,
                 source,
@@ -279,6 +314,19 @@ impl Runtime {
                 self.previous[slot].fill(0.);
             }
         }
+    }
+    pub fn edges(&self) -> impl Iterator<Item=(usize,usize)> + '_ {
+        self.active[..self.count].iter().map(|r|(r.source_slot,r.target_slot))
+    }
+    pub fn for_slot(&self, slot: usize, previous: Option<&[Signals;MODULES]>) -> Offsets {
+        let history=previous.unwrap_or(&self.previous);
+        let mut offsets=Offsets::default();
+        for link in &self.active[..self.count] {
+            if link.target_slot==slot {
+                offsets.add(link.target,history[link.source_slot][link.source]*link.depth);
+            }
+        }
+        offsets
     }
     pub fn offsets(&self) -> [Offsets; MODULES] {
         let mut offsets = [Offsets::default(); MODULES];
@@ -357,12 +405,16 @@ mod tests {
         signals[2][4] = -0.8;
         r.publish(signals);
         assert_eq!(r.offsets()[3].get(4), -0.4);
+        r.prepare(&c, [true; MODULES]);
+        assert_eq!(c.display_routes(), vec![(3, 4, -0.4)]);
+        assert_eq!(c.routes[0].depth.value(), 0.5);
         value(&c.generations[2].value, 1);
         r.prepare(&c, [true; MODULES]);
         assert!(
             r.offsets()[3].is_empty(),
             "stale source generations must stop immediately"
         );
+        assert!(c.display_routes().is_empty());
     }
     #[test]
     fn disabled_slots_and_removed_routes_leave_no_modulation() {
@@ -372,7 +424,7 @@ mod tests {
         let mut signals = [[0.; SOURCE_COUNT]; MODULES];
         signals[2][4] = 1.;
         r.publish(signals);
-        r.prepare(&c, [true, true, false, true, true]);
+        r.prepare(&c, std::array::from_fn(|slot|slot!=2));
         assert!(r.offsets()[3].is_empty());
         value(&c.routes[0].enabled, false);
         r.prepare(&c, [true; MODULES]);

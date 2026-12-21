@@ -13,6 +13,7 @@ pub struct ParameterLane<'a> {
 }
 pub struct Processor {
     q: QEngine,
+    s: crate::SEngine,
     r: CEngine,
     t: TEngine,
     values: Values,
@@ -21,12 +22,12 @@ pub struct Processor {
     release: f64,
     bypass: f64,
     bypass_step: f64,
-    weights: [f64; 3],
+    weights: [f64; 4],
     selected: usize,
     weight_sum: f64,
     weights_moving: bool,
-    chain_order: [usize; 3],
-    desired_order: [usize; 3],
+    chain_order: [usize; 4],
+    desired_order: [usize; 4],
     chain_gate: f64,
     order_dirty: bool,
     order_pending: bool,
@@ -56,6 +57,7 @@ impl Processor {
         let look = (0.003 * sr).round().max(1.) as usize;
         let mut p = Self {
             q: QEngine::new(sr),
+            s:crate::SEngine::new(sr),
             r: CEngine::new(sr),
             t: TEngine::new(sr),
             values: default_values(),
@@ -64,12 +66,12 @@ impl Processor {
             release: 1. - (-1. / (0.12 * sr)).exp(),
             bypass: 0.,
             bypass_step: 1. / (0.01 * sr),
-            weights: [1.; 3],
+            weights: [1.,1.,1.,0.],
             selected: 0,
             weight_sum: 3.,
             weights_moving: false,
-            chain_order: [0, 1, 2],
-            desired_order: [0, 1, 2],
+            chain_order: [0,1,3,2],
+            desired_order: [0,1,3,2],
             chain_gate: 1.,
             order_dirty: true,
             order_pending: false,
@@ -86,7 +88,7 @@ impl Processor {
             test_remaining: 0,
             test_total: 0,
             noise: 2463534242,
-            dirty: 7,
+            dirty: 15,
             restoring: false,
             pristine: true,
         };
@@ -129,16 +131,19 @@ impl Processor {
                 self.set_parameter(d.id, v[d.id]);
             }
         }
+        self.values[SSelected]=v[SSelected];
+        self.selected=selected_engine(&self.values);
         self.restoring = false;
         self.sync();
         Ok(())
     }
     pub fn hard_reset(&mut self) {
-        self.dirty = 7;
+        self.dirty = 15;
         self.sync();
         self.q.hard_reset();
         self.r.hard_reset();
         self.t.hard_reset();
+        self.s.hard_reset();
         self.reset_delays();
     }
     pub fn telemetry(&self, engine: usize) -> Option<Telemetry> {
@@ -146,6 +151,7 @@ impl Processor {
             0 => Some(self.q.telemetry()),
             1 => Some(self.r.telemetry()),
             2 => Some(self.t.telemetry()),
+            3 => Some(self.s.telemetry()),
             _ => None,
         }
     }
@@ -169,8 +175,8 @@ impl Processor {
         self.limit_gain = 1.;
         self.test_remaining = 0;
         self.weight_sum = 0.;
-        for e in 0..3 {
-            self.weights[e] = if self.values[BranchEnabled0 + e] > 0.5 {
+        for e in 0..4 {
+            self.weights[e] = if self.values[branch_id(e)] > 0.5 {
                 1.
             } else {
                 0.
@@ -231,6 +237,7 @@ impl Processor {
                 freeze: plain(v, THold) > 0.5,
             });
         }
+        if self.dirty & 8 !=0{self.s.configure(v);}
         self.dirty = 0;
     }
     fn reset_engine(&mut self, e: usize, hard: bool) {
@@ -239,12 +246,14 @@ impl Processor {
             (0, false) => self.q.clear(),
             (1, true) => self.r.hard_reset(),
             (1, false) => self.r.clear(),
-            (_, true) => self.t.hard_reset(),
-            (_, false) => self.t.clear(),
+            (2, true) => self.t.hard_reset(),
+            (2, false) => self.t.clear(),
+            (_, true) => self.s.hard_reset(),
+            (_, false) => self.s.clear(),
         }
     }
     fn set_branch(&mut self, e: usize, enabled: f64) {
-        let id = BranchEnabled0 + e;
+        let id = branch_id(e);
         let v = if enabled > 0.5 { 1. } else { 0. };
         let newly = v > 0.5 && self.values[id] < 0.5;
         if v != self.values[id] {
@@ -256,7 +265,7 @@ impl Processor {
         }
     }
     fn solo_engine(&mut self, e: usize) {
-        for j in 0..3 {
+        for j in 0..4 {
             self.set_branch(j, if e == j { 1. } else { 0. })
         }
         self.values[ParallelMode] = 0.;
@@ -266,16 +275,8 @@ impl Processor {
             return;
         }
         self.order_dirty = false;
-        let mut proposed = [0; 3];
-        let mut seen = [false; 3];
-        for slot in 0..3 {
-            let e = plain(&self.values, OrderSlot0 + slot) as usize;
-            if e >= 3 || seen[e] {
-                return;
-            }
-            seen[e] = true;
-            proposed[slot] = e;
-        }
+        if !valid_values(&self.values){return;}
+        let proposed=engine_order(&self.values);
         self.desired_order = proposed;
         if immediate {
             self.chain_order = proposed;
@@ -283,9 +284,9 @@ impl Processor {
             self.chain_gate = 1.;
         } else {
             let audible =
-                |e: usize| self.weights[e] > 1e-6 || self.values[BranchEnabled0 + e] > 0.5;
-            let mut old = [0; 3];
-            let mut new = [0; 3];
+                |e: usize| self.weights[e] > 1e-6 || self.values[branch_id(e)] > 0.5;
+            let mut old = [0; 4];
+            let mut new = [0; 4];
             let mut old_n = 0;
             let mut new_n = 0;
             for e in self.chain_order {
@@ -329,11 +330,16 @@ impl Processor {
             }
             return;
         }
-        if (BranchEnabled0..BranchEnabled0 + 3).contains(&id) {
+        if (BranchEnabled0..BranchEnabled0 + 3).contains(&id)||id==SEnabled {
             if !self.restoring {
                 self.values[ParallelMode] = 1.
             }
-            self.set_branch(id - BranchEnabled0, v);
+            self.set_branch(if id==SEnabled{3}else{id-BranchEnabled0},v);
+            return;
+        }
+        if id==SSelected{
+            self.values[id]=v;self.selected=selected_engine(&self.values);
+            if !self.restoring && self.values[ParallelMode]<0.5{self.solo_engine(self.selected);}
             return;
         }
         if d.scale == Scale::Action {
@@ -357,7 +363,9 @@ impl Processor {
             v = d.normalized(d.plain(v))
         }
         if id == Engine && !self.restoring {
+            self.values[SSelected]=0.;
             let next = d.plain(v) as usize;
+            self.selected=next;
             self.values[LegacyEngine] = next as f64 / 2.;
             self.values[SevenEngine] = next as f64 / 6.;
             if self.values[ParallelMode] < 0.5 {
@@ -375,11 +383,12 @@ impl Processor {
         } else if (TSize..=THold).contains(&id) {
             self.dirty |= 4
         }
-        if (OrderSlot0..OrderSlot0 + 3).contains(&id) {
+        if (SFirst..=SLast).contains(&id){self.dirty|=8;}
+        if (OrderSlot0..OrderSlot0 + 3).contains(&id)||id==SPosition {
             self.order_dirty = true
         }
         if id == Engine {
-            self.selected = plain(&self.values, Engine) as usize
+            self.selected = selected_engine(&self.values)
         }
     }
     pub fn command(&mut self, id: usize) {
@@ -410,7 +419,7 @@ impl Processor {
     fn protect(&mut self, mut x: Stereo) -> Stereo {
         if !x.l.is_finite() || !x.r.is_finite() {
             x = Stereo::default();
-            for e in 0..3 {
+            for e in 0..4 {
                 self.reset_engine(e, false)
             }
         }
@@ -512,8 +521,8 @@ impl Processor {
             let fade_step = 1. / (0.04 * self.sr);
             self.weight_sum = 0.;
             self.weights_moving = false;
-            for j in 0..3 {
-                let target = if self.values[BranchEnabled0 + j] > 0.5 {
+            for j in 0..4 {
+                let target = if self.values[branch_id(j)] > 0.5 {
                     1.
                 } else {
                     0.
@@ -541,13 +550,14 @@ impl Processor {
                             self.r.tick(mixed.l, mixed.r)
                         }
                     }
-                    _ => {
+                    2 => {
                         if EMPTY {
                             self.t.tick_silent(mixed.l, mixed.r)
                         } else {
                             self.t.tick(mixed.l, mixed.r)
                         }
                     }
+                    _ => self.s.tick(mixed.l,mixed.r),
                 };
                 mixed.l += (y.l - mixed.l) * self.weights[j];
                 mixed.r += (y.r - mixed.r) * self.weights[j];

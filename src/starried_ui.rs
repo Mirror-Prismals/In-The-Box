@@ -29,6 +29,7 @@ pub(super) struct StarriedPanel {
     art: Art,
     selected: usize,
     advanced: bool,
+    s_page: usize,
     chain_drag: Option<usize>,
     chain_target: usize,
     knob_drag: Option<KnobDrag>,
@@ -42,6 +43,11 @@ pub(super) struct StarriedPanel {
 }
 
 impl StarriedPanel {
+    pub(super) fn fresh_reference(&mut self) {
+        self.preset_name = "Default".into();
+        self.preset_reference = default_values();
+    }
+
     pub(super) fn new(controls: Arc<StarriedControls>, display: Arc<StarriedDisplay>) -> Self {
         let values = controls.values();
         let preset_name = if matches_preset(&values, &default_values()) {
@@ -57,6 +63,7 @@ impl StarriedPanel {
             art: Art::default(),
             selected: 0,
             advanced: false,
+            s_page: 0,
             chain_drag: None,
             chain_target: 0,
             knob_drag: None,
@@ -93,7 +100,7 @@ impl StarriedPanel {
         let painter = ui.painter().with_clip_rect(rect);
         let canvas = Canvas::new(painter, rect.min, &self.art);
         canvas.background();
-        self.draw_faceplate(&canvas);
+        self.draw_faceplate(&canvas, ui.ctx());
         self.rack_sources(ui, rect);
         if let Some(host) = host {
             self.chain_controls(ui, rect, host.as_ref());
@@ -122,18 +129,21 @@ impl StarriedPanel {
 
     fn rack_sources(&self, ui: &Ui, panel: Rect) {
         let values = self.display.rack_signals();
-        for (i, (source, label)) in [
+        let activity = mirror_rack_modulation::ACTIVITY + [0, 1, 2, 7][self.selected];
+        let engine_label = ["Q ACTIVITY", "R ACTIVITY", "T ACTIVITY", "S ACTIVITY"][self.selected];
+        let mut signals = vec![
+            (activity, engine_label),
             (mirror_rack_modulation::INPUT_AMPLITUDE, "INPUT"),
-            (mirror_rack_modulation::OUTPUT_AUDIO, "OUTPUT AUDIO"),
-            (mirror_rack_modulation::ACTIVITY, "Q ACTIVITY"),
-            (mirror_rack_modulation::ACTIVITY + 1, "R ACTIVITY"),
-            (mirror_rack_modulation::ACTIVITY + 2, "T ACTIVITY"),
-            (mirror_rack_modulation::ACTIVITY + 4, "HEAT IN"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let rect = area(panel, 58. + i as f32 * 155., 610., 148., 16.);
+            (mirror_rack_modulation::OUTPUT_AUDIO, "OUTPUT"),
+        ];
+        if self.selected == 2 {
+            signals.extend([
+                (mirror_rack_modulation::ACTIVITY + 4, "HEAT IN"),
+                (mirror_rack_modulation::ACTIVITY + 5, "HEAT OUT"),
+            ]);
+        }
+        for (i, (source, label)) in signals.into_iter().enumerate() {
+            let rect = area(panel, 395. + i as f32 * 112., 420., 110., 16.);
             let response = ui.interact(rect, ui.id().with(("rack-source", source)), Sense::drag());
             ui.painter().text(
                 rect.center(),
@@ -148,26 +158,46 @@ impl StarriedPanel {
     }
 
     fn engine(&self) -> usize {
-        (self.controls.value(Engine) * 2.).round().clamp(0., 2.) as usize
+        selected_engine(&self.controls.values())
     }
-
-    fn order(&self) -> [usize; 3] {
-        let mut seen = [false; 3];
-        std::array::from_fn(|slot| {
-            let stored = (self.controls.value(OrderSlot0 + slot) * 2.)
-                .round()
-                .clamp(0., 2.) as usize;
-            let engine = if seen[stored] {
-                seen.iter().position(|used| !used).unwrap_or(0)
-            } else {
-                stored
-            };
-            seen[engine] = true;
-            engine
-        })
+    fn order(&self) -> [usize; 4] {
+        engine_order(&self.controls.values())
+    }
+    fn select_engine(&self, engine: usize, host: &dyn GuiContext) {
+        self.set(SSelected, f64::from(engine == 3), host);
+        if engine != 3 {
+            self.set(Engine, engine as f64 / 2., host);
+        }
     }
 
     fn ids(&self) -> &'static [usize] {
+        if self.selected == 3 {
+            return match self.s_page {
+                1 => &[
+                    SLeftDelay,
+                    SLength1,
+                    SLength2,
+                    SLength3,
+                    SLength4,
+                    SRightDelay,
+                    SRightLength1,
+                    SRightLength2,
+                    SRightLength3,
+                    SRightLength4,
+                ],
+                2 => &[SMode, SExcite, SListen],
+                _ => &[
+                    SMix,
+                    SDecay,
+                    SCoupling,
+                    SDispersion,
+                    SDamping,
+                    SWidth,
+                    SDrive,
+                    SOutput,
+                ],
+            };
+        }
         match (self.selected, self.advanced) {
             (0, _) => &[QSpace, QDecay, QFlux, QDamping, QWet, QLevel],
             (1, _) => &[
@@ -198,11 +228,16 @@ impl StarriedPanel {
 
     fn chain_controls(&mut self, ui: &Ui, panel: Rect, host: &dyn GuiContext) {
         for (slot, engine) in self.order().into_iter().enumerate() {
-            let left = 554. + 150. * slot as f32;
-            let label = ["Quantum Walk", "Complex Interference", "Thermal Motion"][engine];
+            let left = 554. + 110. * slot as f32;
+            let label = [
+                "Quantum Walk",
+                "Complex Interference",
+                "Thermal Motion",
+                "Resonator",
+            ][engine];
             let select = ui
                 .interact(
-                    area(panel, left, 76., 78., 48.),
+                    area(panel, left, 76., 62., 48.),
                     ui.id().with(("realm", engine)),
                     Sense::click_and_drag(),
                 )
@@ -215,21 +250,21 @@ impl StarriedPanel {
             if self.chain_drag == Some(slot) && (select.dragged() || select.drag_stopped()) {
                 if let Some(pointer) = select.interact_pointer_pos() {
                     let x = pointer.x - panel.left();
-                    self.chain_target = ((x - 554.) / 150.).floor().clamp(0., 2.) as usize;
+                    self.chain_target = ((x - 554.) / 110.).floor().clamp(0., 3.) as usize;
                 }
                 if select.drag_stopped() {
                     self.controls.move_engine(slot, self.chain_target, host);
                     self.chain_drag = None;
-                    self.set(Engine, engine as f64 / 2., host);
+                    self.select_engine(engine, host);
                 }
             }
             if select.clicked() {
-                self.set(Engine, engine as f64 / 2., host);
+                self.select_engine(engine, host);
             }
-            let id = BranchEnabled0 + engine;
+            let id = branch_id(engine);
             let power = action(
                 ui,
-                area(panel, left + 78., 76., 52., 48.),
+                area(panel, left + 62., 76., 42., 48.),
                 ("realm-power", engine),
                 label,
             );
@@ -261,7 +296,7 @@ impl StarriedPanel {
             if hit("CNOT", 232., 92.).clicked() {
                 self.toggle(CCnot, host);
             }
-        } else if hit("New Pattern", 232., 110.).clicked() {
+        } else if self.selected != 3 && hit("New Pattern", 232., 110.).clicked() {
             self.controls.command(NewPattern);
         }
         if self.selected == 2 {
@@ -289,6 +324,18 @@ impl StarriedPanel {
                     self.focused = None;
                     self.typed = None;
                     self.advanced = advanced;
+                }
+            }
+        }
+        if self.selected == 3 {
+            for (i, (name, x)) in [("Sound", 232.), ("Timing", 349.), ("Routing", 466.)]
+                .into_iter()
+                .enumerate()
+            {
+                if hit(name, x, 110.).clicked() {
+                    self.finish_knob_drag();
+                    self.s_page = i;
+                    self.typed = None;
                 }
             }
         }
@@ -322,6 +369,8 @@ impl StarriedPanel {
             });
             if crate::starried::rack_target_supported(id) {
                 mirror_rack_modulation::ui::destination(ui, &response, id as u32 + 1);
+            } else {
+                response.clone().on_hover_text("This control rebuilds or switches the resonator structure; continuous modulation is unavailable.");
             }
             let modifiers = ui.input(|input| input.modifiers);
             let typed_open = response.double_clicked()
@@ -497,7 +546,11 @@ impl StarriedPanel {
             ui,
             area(panel, 88., 142., 255., 22.),
             "preset-picker",
-            "Preset",
+            &format!(
+                "Presets · {}{}",
+                self.preset_name,
+                if self.preset_modified() { " *" } else { "" }
+            ),
         );
         egui::Popup::menu(&picker).show(|ui| {
             let modified = self.preset_modified();
@@ -755,6 +808,38 @@ mod tests {
     }
 
     #[test]
+    fn resonator_s_selection_power_pages_and_parameters_are_live() {
+        let controls = Arc::new(StarriedControls::default());
+        let mut panel = StarriedPanel::new(controls.clone(), Arc::default());
+        let ctx = egui::Context::default();
+        let host: Arc<dyn GuiContext> = Arc::new(Host);
+        frame(&ctx, &mut panel, &host, vec![]);
+        frame(&ctx, &mut panel, &host, vec![]);
+        assert_eq!(panel.order(), [0, 1, 3, 2]);
+        click(&ctx, &mut panel, &host, pos2(806., 100.));
+        assert_eq!(panel.selected, 3);
+        assert_eq!(panel.ids()[0], SMix);
+        assert_eq!(controls.value(SEnabled), 0.);
+        click(&ctx, &mut panel, &host, pos2(861., 100.));
+        assert_eq!(controls.value(SEnabled), 1.);
+        click(&ctx, &mut panel, &host, pos2(400., 451.));
+        assert_eq!(panel.ids()[0], SLeftDelay);
+        click(&ctx, &mut panel, &host, pos2(520., 451.));
+        assert_eq!(panel.ids()[0], SMode);
+        let at = pos2(205., 542.);
+        let end = pos2(205., 430.);
+        frame(&ctx, &mut panel, &host, pointer(at, true));
+        frame(&ctx, &mut panel, &host, vec![Event::PointerMoved(end)]);
+        frame(&ctx, &mut panel, &host, pointer(end, false));
+        assert!(controls.value(SMode) > 0.);
+        assert_eq!(panel.selected, 3);
+        let state = controls.values();
+        let mut audio = starried_dsp::Processor::new(48000.).unwrap();
+        audio.set_values(state).unwrap();
+        assert_eq!(audio.selected_engine(), 3);
+    }
+
+    #[test]
     fn starried_faceplate_keeps_branch_power_knobs_and_drag_reordering_live() {
         let controls = Arc::new(StarriedControls::default());
         let mut panel = StarriedPanel::new(controls.clone(), Arc::new(StarriedDisplay::default()));
@@ -765,7 +850,7 @@ mod tests {
         assert!(first.textures_delta.set.len() > 10);
         frame(&ctx, &mut panel, &host, vec![]);
 
-        click(&ctx, &mut panel, &host, pos2(900., 100.));
+        click(&ctx, &mut panel, &host, pos2(916., 100.));
         assert_eq!(controls.value(Engine), 1.);
         assert_eq!(panel.selected, 2);
         click(&ctx, &mut panel, &host, pos2(806., 451.));
@@ -781,16 +866,16 @@ mod tests {
         assert!(controls.value(TSpeed) > before);
         assert!(panel.knob_drag.is_none());
 
-        click(&ctx, &mut panel, &host, pos2(652., 100.));
+        click(&ctx, &mut panel, &host, pos2(641., 100.));
         assert_eq!(controls.value(BranchEnabled0), 0.);
         assert_eq!(controls.value(Engine), 1.);
 
-        let from = pos2(600., 100.);
-        let to = pos2(898., 100.);
+        let from = pos2(586., 100.);
+        let to = pos2(916., 100.);
         frame(&ctx, &mut panel, &host, pointer(from, true));
         frame(&ctx, &mut panel, &host, vec![Event::PointerMoved(to)]);
         frame(&ctx, &mut panel, &host, pointer(to, false));
-        assert_eq!(panel.order(), [1, 2, 0]);
+        assert_eq!(panel.order(), [1, 3, 2, 0]);
         assert_eq!(controls.value(Engine), 0.);
         assert_eq!(controls.value(BranchEnabled0), 0.);
     }

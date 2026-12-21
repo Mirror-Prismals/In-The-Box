@@ -1,0 +1,200 @@
+{
+  "generator": "../../tools/ultra_metal_variants.py",
+  "source": "../Hyacinth Ultra.blend",
+  "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+  "original_faceplate_sha256": "90db81acc5319f89067a0657433572b3ab072d8c33a2e76031a9665717efbde2",
+  "profile": {
+    "logical_width": 1440,
+    "logical_height": 980,
+    "rendered_width": 2160,
+    "rendered_height": 1470
+  },
+  "scope": "Material-only original Hyacinth Ultra variants; original geometry, cameras, light placement, roughness and coat are retained.",
+  "blender": "5.0.1",
+  "variants": [
+    {
+      "name": "soda",
+      "source": "Hyacinth Ultra.blend",
+      "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+      "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+      "geometry_and_cameras_unchanged": true,
+      "saved_scene_structure_verified": true,
+      "lighting_unchanged": true,
+      "roughness_and_coat_unchanged": true,
+      "blender": "5.0.1",
+      "paint_srgb": {
+        "chassis": [
+          202,
+          107,
+          43
+        ],
+        "panel": [
+          155,
+          67,
+          22
+        ],
+        "inlay": [
+          181,
+          82,
+          26
+        ],
+        "tape": [
+          242,
+          171,
+          104
+        ]
+      },
+      "finish": "coated satin metal",
+      "faceplate": {
+        "file": "ultra-soda.png",
+        "width": 2160,
+        "height": 1470,
+        "sha256": "a900e35213afacb176172cc4015859a878e8062d85f449767cf1e04a0631678e"
+      },
+      "knob": {
+        "file": "ultra-knob-soda.png",
+        "width": 384,
+        "height": 384,
+        "sha256": "133e9e0e02e5447fcd8d64e8c5ecc4a7987b6aaa5468ef4c87cb0b991532f4d6"
+      }
+    },
+    {
+      "name": "moonshine",
+      "source": "Hyacinth Ultra.blend",
+      "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+      "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+      "geometry_and_cameras_unchanged": true,
+      "saved_scene_structure_verified": true,
+      "lighting_unchanged": true,
+      "roughness_and_coat_unchanged": true,
+      "blender": "5.0.1",
+      "paint_srgb": {
+        "chassis": [
+          75,
+          135,
+          183
+        ],
+        "panel": [
+          37,
+          87,
+          137
+        ],
+        "inlay": [
+          43,
+          104,
+          165
+        ],
+        "tape": [
+          147,
+          188,
+          224
+        ]
+      },
+      "finish": "coated satin metal",
+      "faceplate": {
+        "file": "ultra-moonshine.png",
+        "width": 2160,
+        "height": 1470,
+        "sha256": "b9859f5994b66a84c2bd1c8dd284fa54b0a2ae1402157401b8cd569cb0adc4ac"
+      },
+      "knob": {
+        "file": "ultra-knob-moonshine.png",
+        "width": 384,
+        "height": 384,
+        "sha256": "8d161ad3265ea69435981cf1f165ae85486989053e848556fcd150b63d144a98"
+      }
+    },
+    {
+      "name": "snow",
+      "source": "Hyacinth Ultra.blend",
+      "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+      "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+      "geometry_and_cameras_unchanged": true,
+      "saved_scene_structure_verified": true,
+      "lighting_unchanged": true,
+      "roughness_and_coat_unchanged": true,
+      "blender": "5.0.1",
+      "paint_srgb": {
+        "chassis": [
+          91,
+          105,
+          118
+        ],
+        "panel": [
+          46,
+          57,
+          69
+        ],
+        "inlay": [
+          64,
+          79,
+          94
+        ],
+        "tape": [
+          152,
+          165,
+          176
+        ]
+      },
+      "finish": "coated satin metal",
+      "faceplate": {
+        "file": "ultra-snow.png",
+        "width": 2160,
+        "height": 1470,
+        "sha256": "d9c2a2a92a3ea60fc60ee8e058affe4fff00346904b8f64f5659d1230a1c9834"
+      },
+      "knob": {
+        "file": "ultra-knob-snow.png",
+        "width": 384,
+        "height": 384,
+        "sha256": "f5252eb0ca053c4544273e92e943b7c092c09b90934b1ac3abb2459da6cd8dfb"
+      }
+    },
+    {
+      "name": "katana",
+      "source": "Hyacinth Ultra.blend",
+      "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+      "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+      "geometry_and_cameras_unchanged": true,
+      "saved_scene_structure_verified": true,
+      "lighting_unchanged": true,
+      "roughness_and_coat_unchanged": true,
+      "blender": "5.0.1",
+      "paint_srgb": {
+        "chassis": [
+          179,
+          170,
+          157
+        ],
+        "panel": [
+          143,
+          134,
+          122
+        ],
+        "inlay": [
+          160,
+          150,
+          136
+        ],
+        "tape": [
+          209,
+          201,
+          188
+        ]
+      },
+      "finish": "coated satin metal",
+      "faceplate": {
+        "file": "ultra-katana.png",
+        "width": 2160,
+        "height": 1470,
+        "sha256": "702645b4547e5337078589f01178eb16fc163899cc4d8f3ecd224903cd09437f"
+      },
+      "knob": {
+        "file": "ultra-knob-katana.png",
+        "width": 384,
+        "height": 384,
+        "sha256": "f88d6fc04bc62d294cf22e56da1801c163c1d3ac393c3d0b40ed45e8112c72e7"
+      }
+    }
+  ]
+}

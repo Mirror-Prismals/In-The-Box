@@ -3,7 +3,7 @@ use crate::Controls;
 use nih_plug::prelude::*;
 use std::sync::Arc;
 
-pub const SOURCE_LABELS: [&str; 35] = [
+pub const SOURCE_LABELS: [&str; 41] = [
     "Off",
     "Envelope 1",
     "Envelope 2",
@@ -24,6 +24,7 @@ pub const SOURCE_LABELS: [&str; 35] = [
     "Osc B Head B red", "Osc B Head B green", "Osc B Head B blue",
     "Osc C Head A red", "Osc C Head A green", "Osc C Head A blue",
     "Osc C Head B red", "Osc C Head B green", "Osc C Head B blue",
+    "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Seq 1", "Seq 2",
 ];
 pub const HEAD_SOURCE_START: usize = 11;
 pub const HEAD_RGB_SOURCE_START: usize = 17;
@@ -39,9 +40,12 @@ pub(crate) fn rack_source_id(local: usize) -> Option<u32> {
         10 => Some(rack::INPUT_PITCH as u32),
         11..=16 => Some((rack::HEAD_COLOR + local - HEAD_SOURCE_START) as u32),
         17..=34 => Some((rack::HEAD_RGB + local - HEAD_RGB_SOURCE_START) as u32),
+        35..=38=>Some((rack::MACRO+local-35)as u32),
+        39..=40=>Some((rack::SEQ+local-39)as u32),
         _ => None,
     }
 }
+pub const SPECTRAL_TARGET_START:usize=72;
 pub const FILTER_TARGET_START: usize = 25;
 pub const FM_TARGET_START: usize = 33;
 pub const MIXER_LEVEL_TARGET_START: usize = 39;
@@ -50,7 +54,7 @@ pub const ENVELOPE_TARGET_START: usize = 48;
 pub const LFO_TARGET_START: usize = 64;
 pub const MODULATION_ROUTE_COUNT: usize = 16;
 
-pub const TARGET_LABELS: [&str; 72] = [
+pub const TARGET_LABELS: [&str; 144] = [
     "Off",
     "A Rate",
     "A Feedback",
@@ -123,6 +127,78 @@ pub const TARGET_LABELS: [&str; 72] = [
     "LFO 3 Beats (Sync)",
     "LFO 4 Rate (Hz)",
     "LFO 4 Beats (Sync)",
+    "Filter A / Surprise / Focus",
+    "Filter A / Surprise / Expectation",
+    "Filter A / Surprise / Strictness",
+    "Filter A / Surprise / Learning",
+    "Filter A / Surprise / Memory",
+    "Filter A / Surprise / Forgetting",
+    "Filter A / Surprise / Recurrence",
+    "Filter A / Surprise / Mix",
+    "Filter A / Surprise / Trim",
+    "Filter A / Thermal / Temperature",
+    "Filter A / Thermal / Pressure",
+    "Filter A / Thermal / Viscosity",
+    "Filter A / Thermal / Crystal",
+    "Filter A / Thermal / Lattice",
+    "Filter A / Thermal / Turbulence",
+    "Filter A / Thermal / Ionization",
+    "Filter A / Thermal / Mix",
+    "Filter A / Thermal / Trim",
+    "Filter A / Gravity / Center",
+    "Filter A / Gravity / Gravity",
+    "Filter A / Gravity / Horizon",
+    "Filter A / Gravity / Inertia",
+    "Filter A / Gravity / Mass",
+    "Filter A / Gravity / Transients",
+    "Filter A / Gravity / Mix",
+    "Filter A / Gravity / Trim",
+    "Filter A / Gravity / Reserved",
+    "Filter A / Temporal / Density",
+    "Filter A / Temporal / Dispersion",
+    "Filter A / Temporal / Curvature",
+    "Filter A / Temporal / Compression",
+    "Filter A / Temporal / Recombine",
+    "Filter A / Temporal / Tide",
+    "Filter A / Temporal / Rate",
+    "Filter A / Temporal / Mix",
+    "Filter A / Temporal / Trim",
+    "Filter B / Surprise / Focus",
+    "Filter B / Surprise / Expectation",
+    "Filter B / Surprise / Strictness",
+    "Filter B / Surprise / Learning",
+    "Filter B / Surprise / Memory",
+    "Filter B / Surprise / Forgetting",
+    "Filter B / Surprise / Recurrence",
+    "Filter B / Surprise / Mix",
+    "Filter B / Surprise / Trim",
+    "Filter B / Thermal / Temperature",
+    "Filter B / Thermal / Pressure",
+    "Filter B / Thermal / Viscosity",
+    "Filter B / Thermal / Crystal",
+    "Filter B / Thermal / Lattice",
+    "Filter B / Thermal / Turbulence",
+    "Filter B / Thermal / Ionization",
+    "Filter B / Thermal / Mix",
+    "Filter B / Thermal / Trim",
+    "Filter B / Gravity / Center",
+    "Filter B / Gravity / Gravity",
+    "Filter B / Gravity / Horizon",
+    "Filter B / Gravity / Inertia",
+    "Filter B / Gravity / Mass",
+    "Filter B / Gravity / Transients",
+    "Filter B / Gravity / Mix",
+    "Filter B / Gravity / Trim",
+    "Filter B / Gravity / Reserved",
+    "Filter B / Temporal / Density",
+    "Filter B / Temporal / Dispersion",
+    "Filter B / Temporal / Curvature",
+    "Filter B / Temporal / Compression",
+    "Filter B / Temporal / Recombine",
+    "Filter B / Temporal / Tide",
+    "Filter B / Temporal / Rate",
+    "Filter B / Temporal / Mix",
+    "Filter B / Temporal / Trim",
 ];
 fn linear(name: &str, value: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min, max })
@@ -243,6 +319,8 @@ pub struct LfoControls {
     pub shape: IntParam,
     #[id = "lfo_retrigger"]
     pub retrigger: BoolParam,
+    #[id = "lfo_phase"]
+    pub start_phase: FloatParam,
     #[id = "lfo_sync"]
     pub sync: BoolParam,
     #[id = "lfo_beats"]
@@ -260,9 +338,10 @@ impl Default for LfoControls {
                     "Square",
                     "Sample and hold",
                 ])),
+            start_phase: linear("Start phase", 0., 0., 360.).with_unit("°"),
             retrigger: BoolParam::new("MIDI retrigger", false),
             sync: BoolParam::new("Tempo sync", false),
-            beats: logarithmic("Beats per cycle", 1., 0.0625, 32.),
+            beats: logarithmic("Beats per cycle", 1., 0.0625, 32.).with_value_to_string(Arc::new(surprise_controls::motion::beat_label)),
         }
     }
 }
@@ -278,10 +357,26 @@ pub struct FilterControls {
     pub cutoff: FloatParam,
     #[id = "filter_resonance"]
     pub resonance: FloatParam,
+    #[id="filter_temporal"] pub temporal_mode: BoolParam,
+    #[nested(group="Temporal")] pub temporal: surprise_controls::TemporalControls,
+    #[id="filter_gravity"] pub gravity_mode: BoolParam,
+    #[nested(group="Gravity")] pub gravity: surprise_controls::GravityControls,
+    #[id="filter_thermal"] pub thermal_mode: BoolParam,
+    #[nested(group="Thermal")] pub thermal: surprise_controls::ThermalControls,
+    #[id="filter_surprise"] pub surprise_mode: BoolParam,
+    #[nested(group="Surprise")] pub surprise: surprise_controls::SurpriseControls,
 }
 impl Default for FilterControls {
     fn default() -> Self {
         Self {
+            temporal_mode: BoolParam::new("Temporal",false),
+            temporal: Default::default(),
+            gravity_mode: BoolParam::new("Gravity",false),
+            gravity: Default::default(),
+            thermal_mode: BoolParam::new("Thermal",false),
+            thermal: Default::default(),
+            surprise_mode: BoolParam::new("Surprise",false),
+            surprise: Default::default(),
             enabled: BoolParam::new("Enabled", false),
             kind: IntParam::new("Mode", 0, IntRange::Linear { min: 0, max: 3 })
                 .with_value_to_string(crate::firmware_params::labels(&[
@@ -299,10 +394,24 @@ impl Default for FilterControls {
     }
 }
 impl FilterControls {
+    pub fn prediction_modulated(&self,offsets:&[f32])->surprise_dsp::Settings {
+        if self.temporal_mode.value(){surprise_controls::modulated_settings(self.temporal.settings(),&self.temporal.floats(),&offsets[27..36])}
+        else if self.gravity_mode.value(){surprise_controls::modulated_settings(self.gravity.settings(),&self.gravity.floats(),&offsets[18..27])}
+        else if self.thermal_mode.value(){surprise_controls::modulated_settings(self.thermal.settings(),&self.thermal.floats(),&offsets[9..18])}
+        else{surprise_controls::modulated_settings(self.surprise.settings(),&self.surprise.floats(),&offsets[..9])}
+    }
+
+    pub fn spectral_window(&self)->surprise_dsp::Window {
+        let index=if self.temporal_mode.value(){self.temporal.window.value()}else if self.gravity_mode.value(){self.gravity.window.value()}else if self.thermal_mode.value(){self.thermal.window.value()}else{self.surprise.window.value()};
+        surprise_dsp::Window::from_index(index)
+    }
+    pub fn spectral_kind(&self)->Option<surprise_dsp::Kind>{surprise_dsp::Kind::from_flags(self.surprise_mode.value(),self.thermal_mode.value(),self.gravity_mode.value(),self.temporal_mode.value())}
+
     pub const COMB_MODE: u8 = 4;
+    pub const SURPRISE_MODE:u8=5;
 
     pub fn mode(&self) -> u8 {
-        if self.comb.value() {
+        if self.temporal_mode.value(){8}else if self.gravity_mode.value(){7}else if self.thermal_mode.value(){6}else if self.surprise_mode.value(){Self::SURPRISE_MODE}else if self.comb.value() {
             Self::COMB_MODE
         } else {
             self.kind.value().clamp(0, 3) as u8
@@ -311,6 +420,9 @@ impl FilterControls {
 }
 #[derive(Params)]
 pub struct ModRoute {
+    #[id="mod_spectral_target"]
+    pub spectral_target:IntParam,
+    #[id="motion_source"] pub motion_source: IntParam,
     #[id = "mod_source"]
     pub source: IntParam,
     #[id = "mod_source_extended"]
@@ -325,6 +437,8 @@ pub struct ModRoute {
 impl Default for ModRoute {
     fn default() -> Self {
         Self {
+            spectral_target:IntParam::new("Spectral destination",0,IntRange::Linear{min:0,max:72}),
+            motion_source: IntParam::new("Macro / Seq source",0,IntRange::Linear{min:0,max:6}).with_value_to_string(crate_motion_labels()),
             source: IntParam::new("Source", 0, IntRange::Linear { min: 0, max: 10 })
                 .with_value_to_string(crate::firmware_params::labels(&SOURCE_LABELS[..11])),
             extended_source: IntParam::new("Extended source", 0, IntRange::Linear { min: 0, max: 24 })
@@ -346,26 +460,27 @@ impl Default for ModRoute {
                 0,
                 IntRange::Linear {
                     min: 0,
-                    max: (TARGET_LABELS.len() - MIXER_LEVEL_TARGET_START) as i32,
+                    max: (SPECTRAL_TARGET_START - MIXER_LEVEL_TARGET_START) as i32,
                 },
             )
             .with_value_to_string(Arc::new(|value| {
                 TARGET_LABELS[Self::extend_index(value)].to_string()
             })),
-            amount: linear("Depth", 0., -1., 1.),
+            amount: linear("Depth", 1., -1., 1.),
         }
     }
 }
 impl ModRoute {
     pub fn is_empty(&self) -> bool {
-        self.source.value() == 0
+        self.spectral_target.value()==0 && self.motion_source.value() == 0 && self.source.value() == 0
             && self.extended_source.value() == 0
             && self.target.value() == 0
             && self.extended_target.value() == 0
-            && self.amount.value() == 0.
+            && matches!(self.amount.value(), 0.0 | 1.0)
     }
 
     pub fn source_index(&self) -> usize {
+        if self.motion_source.value()>0{return 34+self.motion_source.value()as usize;}
         let legacy = self.source.value().clamp(0, 10) as usize;
         if legacy != 0 { legacy } else {
             let extended = self.extended_source.value().clamp(0, 24) as usize;
@@ -374,11 +489,11 @@ impl ModRoute {
     }
 
     pub(crate) fn source_values(index: usize) -> (i32, i32) {
-        if index <= 10 { (index as i32, 0) } else { (0, (index.min(34) - 10) as i32) }
+        if index > 34 {(0,0)} else if index <= 10 { (index as i32, 0) } else { (0, (index.min(34) - 10) as i32) }
     }
 
     fn extend_index(value: i32) -> usize {
-        let value = value.clamp(0, (TARGET_LABELS.len() - MIXER_LEVEL_TARGET_START) as i32);
+        let value = value.clamp(0, (SPECTRAL_TARGET_START - MIXER_LEVEL_TARGET_START) as i32);
         if value == 0 {
             0
         } else {
@@ -387,6 +502,7 @@ impl ModRoute {
     }
 
     pub fn target_index(&self) -> usize {
+        if self.spectral_target.value()>0{return SPECTRAL_TARGET_START+self.spectral_target.value()as usize-1;}
         let legacy = self
             .target
             .value()
@@ -399,7 +515,7 @@ impl ModRoute {
     }
 
     pub fn target_values(index: usize) -> (i32, i32) {
-        if index < MIXER_LEVEL_TARGET_START {
+        if index>=SPECTRAL_TARGET_START {(0,0)} else if index < MIXER_LEVEL_TARGET_START {
             (index as i32, 0)
         } else {
             (0, (index + 1 - MIXER_LEVEL_TARGET_START) as i32)
@@ -420,6 +536,8 @@ impl Default for FmControls {
 }
 #[derive(Params)]
 pub struct UltraControls {
+    pub(crate) instrument_variant: bool,
+    #[nested(group="Macros and Seq")] pub motion: surprise_controls::motion::Controls,
     #[persist = "ultra_preset_name"]
     pub(crate) preset_name: std::sync::RwLock<String>,
     #[nested(array, group = "Oscillator")]
@@ -449,8 +567,17 @@ impl Default for UltraControls {
 
 impl UltraControls {
     /// Enumerated on the UI/setup thread; IDs are the saved local targets.
+
+    pub fn modulation_target_available(&self,target:usize)->bool{
+        if (FILTER_TARGET_START..FILTER_TARGET_START+4).contains(&target){return self.filters[(target-FILTER_TARGET_START)/2].spectral_kind().is_none();}
+        if target<SPECTRAL_TARGET_START{return true;}
+        let id=target-SPECTRAL_TARGET_START;if id>=72{return false;}
+        let bank=id/36;let kind=id%36/9;let parameter=id%9;
+        let actual=self.filters[bank].spectral_kind().map(|kind|match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>1,surprise_dsp::Kind::Gravity=>2,surprise_dsp::Kind::Temporal=>3});
+        actual==Some(kind)&&!(kind==2&&parameter==8)
+    }
     pub fn rack_targets(&self) -> Vec<(u32, String)> {
-        let mut targets: Vec<_> = TARGET_LABELS.iter().enumerate().skip(1)
+        let mut targets: Vec<_> = TARGET_LABELS.iter().enumerate().skip(1).filter(|(id,_)|self.modulation_target_available(*id))
             .map(|(id, label)| (id as u32, (*label).to_owned())).collect();
         targets.extend((0..3).map(|lane| (
             mirror_rack_modulation::FM_INPUT_BASE + lane,
@@ -463,8 +590,10 @@ impl UltraControls {
         host_bypass: bool,
         first_oscillator_output: Option<f32>,
     ) -> Self {
-        let bypass = BoolParam::new("Bypass Ultra", false);
+        let bypass = BoolParam::new("Bypass Color Distortion Original", false);
         Self {
+            instrument_variant: instrument,
+            motion: Default::default(),
             preset_name: std::sync::RwLock::default(),
             oscillators: std::array::from_fn(|i| {
                 let output = if i == 0 {
@@ -543,7 +672,7 @@ mod tests {
             assert_eq!(route.target.preview_plain(normalized), index as i32);
             assert_eq!(ModRoute::target_values(index), (index as i32, 0));
         }
-        for index in MIXER_LEVEL_TARGET_START..TARGET_LABELS.len() {
+        for index in MIXER_LEVEL_TARGET_START..SPECTRAL_TARGET_START {
             let (legacy, extended) = ModRoute::target_values(index);
             assert_eq!(legacy, 0);
             assert_eq!(ModRoute::extend_index(extended), index);
@@ -557,4 +686,33 @@ mod tests {
         route.target = IntParam::new("Destination", 25, IntRange::Linear { min: 0, max: 38 });
         assert_eq!(route.target_index(), 25);
     }
+}
+
+fn crate_motion_labels()->Arc<dyn Fn(i32)->String + Send + Sync>{Arc::new(|i|surprise_controls::motion::LABELS[i.clamp(0,6)as usize].into())}
+
+#[cfg(test)]
+mod spectral_modulation_tests {
+ use super::*;
+ #[test] fn every_spectral_control_accepts_offsets_without_changing_host_values(){
+  let controls=FilterControls::default();
+  for (kind,mode) in [(0,&controls.surprise_mode),(1,&controls.thermal_mode),(2,&controls.gravity_mode),(3,&controls.temporal_mode)] {
+   unsafe{mode.as_ptr().set_normalized_value(1.);}
+   let params:Vec<_>=match kind {0=>controls.surprise.floats().to_vec(),1=>controls.thermal.floats().to_vec(),2=>controls.gravity.floats().to_vec(),_=>controls.temporal.floats().to_vec()};
+   for (i,p) in params.iter().enumerate(){
+    unsafe{p.as_ptr().set_normalized_value(0.25);}
+    let mut offsets=[0.;36];offsets[kind*9+i]=0.5;
+    let settings=controls.prediction_modulated(&offsets);
+    let actual=match kind{0=>settings.params.0[i],1=>settings.thermal.unwrap().0[i],2=>settings.gravity.unwrap().0[i],_=>settings.temporal.unwrap().0[i]};
+    assert!((actual-p.preview_plain(0.75)as f64).abs()<1e-5,"kind {kind}, parameter {i}");
+    assert!((p.unmodulated_normalized_value()-0.25).abs()<1e-6);
+   }
+   unsafe{mode.as_ptr().set_normalized_value(0.);}
+  }
+ }
+ #[test]fn spectral_routes_keep_legacy_destination_ranges(){
+  let route=ModRoute::default();
+  assert_eq!(route.target.preview_plain(1.),38);
+  unsafe{route.spectral_target.as_ptr().set_normalized_value(route.spectral_target.preview_normalized(72));}
+  assert_eq!(route.target_index(),SPECTRAL_TARGET_START+71);
+ }
 }

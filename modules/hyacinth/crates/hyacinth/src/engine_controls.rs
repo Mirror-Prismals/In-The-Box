@@ -552,16 +552,22 @@ pub struct EgressControls {
     pub pitch: FloatParam,
     #[id = "egress_level"]
     pub level: FloatParam,
+    #[id="egress_force"]
+    pub force:FloatParam,
+    #[id="egress_softbody"]
+    pub softbody:FloatParam,
 }
 impl Default for EgressControls {
     fn default() -> Self {
         Self {
+            force:FloatParam::new("Force",0.,FloatRange::Linear{min:0.,max:100.}),
+            softbody:FloatParam::new("Softbody",0.,FloatRange::Linear{min:0.,max:1.}),
             speed: FloatParam::new(
                 "Crowd speed",
                 1.0 as f32,
                 FloatRange::Linear {
                     min: 0.25 as f32,
-                    max: 2.5 as f32,
+                    max: 10.0 as f32,
                 },
             ),
             post: FloatParam::new(
@@ -618,6 +624,8 @@ impl EgressControls {
             &self.y,
             &self.pitch,
             &self.level,
+            &self.force,
+            &self.softbody,
         ]
     }
 }
@@ -637,10 +645,22 @@ pub struct SnowControls {
     pub space: FloatParam,
     #[id = "snow_volume"]
     pub volume: FloatParam,
+    #[id = "snow_motor"]
+    pub motor: FloatParam,
+    #[id = "snow_motor_rate"]
+    pub motor_rate: FloatParam,
+    #[id = "snow_random_voice"]
+    pub random_voice: FloatParam,
+    #[id="snow_free_motor"]
+    pub free_motor:FloatParam,
 }
 impl Default for SnowControls {
     fn default() -> Self {
         Self {
+            motor: FloatParam::new("Scan motor",0.,FloatRange::Linear{min:0.,max:1.}).with_step_size(1.),
+            motor_rate: FloatParam::new("Motor speed (deg/s)",6.,FloatRange::Linear{min:-360.,max:360.}),
+            free_motor:FloatParam::new("Free-running motor",0.,FloatRange::Linear{min:0.,max:1.}).with_step_size(1.),
+            random_voice: FloatParam::new("New snowflake per voice",0.,FloatRange::Linear{min:0.,max:1.}).with_step_size(1.),
             mode: FloatParam::new(
                 "Shape reading",
                 0.0 as f32,
@@ -683,13 +703,13 @@ impl Default for SnowControls {
                 },
             ),
             space: FloatParam::new(
-                "Echo",
+                "Legacy echo (unused)",
                 18.0 as f32,
                 FloatRange::Linear {
                     min: 0.0 as f32,
                     max: 100.0 as f32,
                 },
-            ),
+            ).hide(),
             volume: FloatParam::new(
                 "Volume",
                 64.0 as f32,
@@ -711,6 +731,10 @@ impl SnowControls {
             &self.release,
             &self.space,
             &self.volume,
+            &self.motor,
+            &self.motor_rate,
+            &self.random_voice,
+            &self.free_motor,
         ]
     }
 }
@@ -1096,7 +1120,7 @@ impl Default for OmniControls {
                 },
             ),
             body: FloatParam::new(
-                "Omni body",
+                "Thriftshop body",
                 1.0 as f32,
                 FloatRange::Linear {
                     min: 0.0 as f32,
@@ -2580,6 +2604,256 @@ level:FloatParam::new("Output level",0.65f32,FloatRange::Linear{min:0.0f32,max:1
 release:FloatParam::new("Release",0.35f32,FloatRange::Skewed{min:0.03f32,max:8.0f32,factor:FloatRange::skew_factor(-2.)}),
 }}}
 impl UbiquitinControls{pub fn floats(&self)->Vec<&FloatParam>{vec![&self.modes,&self.band,&self.mapping,&self.low,&self.high,&self.excitation,&self.axis,&self.level,&self.release]}}
+#[derive(Params)]
+pub struct MoonshineControls {
+#[id="moonshine_class"] pub class: FloatParam,
+#[id="moonshine_morph"] pub morph: FloatParam,
+#[id="moonshine_stride"] pub stride: FloatParam,
+#[id="moonshine_phase"] pub phase: FloatParam,
+#[id="moonshine_brightness"] pub brightness: FloatParam,
+#[id="moonshine_focus"] pub focus: FloatParam,
+#[id="moonshine_width"] pub width: FloatParam,
+#[id="moonshine_motion"] pub motion: FloatParam,
+#[id="moonshine_resonance"] pub resonance: FloatParam,
+#[id="moonshine_formant"] pub formant: FloatParam,
+#[id="moonshine_depth"] pub depth: FloatParam,
+#[id="moonshine_volume"] pub volume: FloatParam,
+#[id="moonshine_group"] pub group: FloatParam,
+#[id="moonshine_note"] pub note: FloatParam,
+#[id="moonshine_central"] pub central: FloatParam,
+}
+impl Default for MoonshineControls {fn default()->Self {Self {
+class: FloatParam::new("Monster class",6.0f32,FloatRange::Linear{min:0.0f32,max:12.0f32}).with_step_size(1.),
+morph: FloatParam::new("Morph",0.0f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+stride: FloatParam::new("Orbit stride",1.0f32,FloatRange::Linear{min:0.15f32,max:3.0f32}),
+phase: FloatParam::new("Orbit phase",0.13f32,FloatRange::Linear{min:-1.0f32,max:1.0f32}),
+brightness: FloatParam::new("Brightness",0.67f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+focus: FloatParam::new("Spectral focus",0.85f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+width: FloatParam::new("Stereo width",0.38f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+motion: FloatParam::new("Orbit motion",0.18f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+resonance: FloatParam::new("Resonance",0.35f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+formant: FloatParam::new("Formant",8.0f32,FloatRange::Linear{min:2.0f32,max:32.0f32}),
+depth: FloatParam::new("Probe depth",0.35f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+volume: FloatParam::new("Output level",0.28f32,FloatRange::Linear{min:0.0f32,max:1.0f32}),
+group: FloatParam::new("Subgroup element (low 24 bits)",4097.0f32,FloatRange::Linear{min:0.0f32,max:16777215.0f32}).with_step_size(1.),
+note: FloatParam::new("Manual MIDI note",45.0f32,FloatRange::Linear{min:24.0f32,max:96.0f32}).with_step_size(1.),
+central: FloatParam::new("Subgroup central sign",0.,FloatRange::Linear{min:0.,max:1.}).with_step_size(1.),
+}}}
+impl MoonshineControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.class,&self.morph,&self.stride,&self.phase,&self.brightness,&self.focus,&self.width,&self.motion,&self.resonance,&self.formant,&self.depth,&self.volume,&self.group,&self.note,&self.central]}}
+#[derive(Params)]
+pub struct PneumaControls {
+    #[id="pneuma_pressure_pa"] pub pressure_pa: FloatParam,
+    #[id="pneuma_modulator_pressure_pa"] pub modulator_pressure_pa: FloatParam,
+    #[id="pneuma_carrier_gap_mm"] pub carrier_gap_mm: FloatParam,
+    #[id="pneuma_modulator_gap_mm"] pub modulator_gap_mm: FloatParam,
+    #[id="pneuma_jet_width_mm"] pub jet_width_mm: FloatParam,
+    #[id="pneuma_coupling"] pub coupling: FloatParam,
+    #[id="pneuma_feedback"] pub feedback: FloatParam,
+    #[id="pneuma_coupling_length_mm"] pub coupling_length_mm: FloatParam,
+    #[id="pneuma_loss"] pub loss: FloatParam,
+    #[id="pneuma_edge_offset"] pub edge_offset: FloatParam,
+    #[id="pneuma_noise"] pub noise: FloatParam,
+    #[id="pneuma_volume"] pub volume: FloatParam,
+    #[id="pneuma_gate"] pub gate: FloatParam,
+    #[id="pneuma_monitor"] pub monitor: FloatParam,
+}
+impl Default for PneumaControls {fn default()->Self {Self {
+    pressure_pa: FloatParam::new("Carrier supply pressure",180.0,FloatRange::Linear{min:0.0,max:700.0}),
+    modulator_pressure_pa: FloatParam::new("Modulator supply pressure",150.0,FloatRange::Linear{min:0.0,max:700.0}),
+    carrier_gap_mm: FloatParam::new("Carrier edge distance",8.0,FloatRange::Linear{min:2.0,max:22.0}),
+    modulator_gap_mm: FloatParam::new("Modulator edge distance",6.0,FloatRange::Linear{min:2.0,max:22.0}),
+    jet_width_mm: FloatParam::new("Nozzle width",1.5,FloatRange::Linear{min:0.5,max:3.0}),
+    coupling: FloatParam::new("Pressure coupling",0.55,FloatRange::Linear{min:0.0,max:1.0}),
+    feedback: FloatParam::new("Return coupling",0.0,FloatRange::Linear{min:0.0,max:1.0}),
+    coupling_length_mm: FloatParam::new("Passage length",70.0,FloatRange::Linear{min:5.0,max:300.0}),
+    loss: FloatParam::new("Acoustic loss",0.22,FloatRange::Linear{min:0.0,max:1.0}),
+    edge_offset: FloatParam::new("Edge offset",0.1,FloatRange::Linear{min:-1.0,max:1.0}),
+    noise: FloatParam::new("Breath noise",0.08,FloatRange::Linear{min:0.0,max:1.0}),
+    volume: FloatParam::new("Output level",0.5,FloatRange::Linear{min:0.0,max:1.0}),
+    gate: FloatParam::new("Breath",1.0,FloatRange::Linear{min:0.0,max:1.0}),
+    monitor: FloatParam::new("Listen",0.0,FloatRange::Linear{min:0.0,max:2.0}).with_step_size(1.),
+}}}
+impl PneumaControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.pressure_pa,&self.modulator_pressure_pa,&self.carrier_gap_mm,&self.modulator_gap_mm,&self.jet_width_mm,&self.coupling,&self.feedback,&self.coupling_length_mm,&self.loss,&self.edge_offset,&self.noise,&self.volume,&self.gate,&self.monitor]}}
+#[derive(Params)]
+pub struct QuadratureControls {
+    #[id="quadrature_theta"] pub theta: FloatParam,
+    #[id="quadrature_gamma"] pub gamma: FloatParam,
+    #[id="quadrature_carrier"] pub carrier: FloatParam,
+    #[id="quadrature_wave_a"] pub wave_a: FloatParam,
+    #[id="quadrature_wave_b"] pub wave_b: FloatParam,
+    #[id="quadrature_brightness_a"] pub brightness_a: FloatParam,
+    #[id="quadrature_brightness_b"] pub brightness_b: FloatParam,
+    #[id="quadrature_level_a"] pub level_a: FloatParam,
+    #[id="quadrature_level_b"] pub level_b: FloatParam,
+    #[id="quadrature_interval"] pub interval: FloatParam,
+    #[id="quadrature_volume"] pub volume: FloatParam,
+    #[id="quadrature_monitor"] pub monitor: FloatParam,
+    #[id="quadrature_rotate"] pub rotate: FloatParam,
+    #[id="quadrature_scanrate"] pub scanrate: FloatParam,
+    #[id="quadrature_audio_input"] pub audio_input: FloatParam,
+}
+impl Default for QuadratureControls {fn default()->Self{Self{
+    theta: FloatParam::new("Receiver phase",0.0,FloatRange::Linear{min:0.0,max:360.0}),
+    gamma: FloatParam::new("Encoding separation",90.0,FloatRange::Linear{min:0.0,max:180.0}),
+    carrier: FloatParam::new("Carrier Hz",6000.0,FloatRange::Linear{min:2000.0,max:40000.0}),
+    wave_a: FloatParam::new("A wave",0.0,FloatRange::Linear{min:0.0,max:4.0}).with_step_size(1.),
+    wave_b: FloatParam::new("B wave",2.0,FloatRange::Linear{min:0.0,max:4.0}).with_step_size(1.),
+    brightness_a: FloatParam::new("A brightness",0.65,FloatRange::Linear{min:0.0,max:1.0}),
+    brightness_b: FloatParam::new("B brightness",0.85,FloatRange::Linear{min:0.0,max:1.0}),
+    level_a: FloatParam::new("A level",0.8,FloatRange::Linear{min:0.0,max:1.0}),
+    level_b: FloatParam::new("B level",0.8,FloatRange::Linear{min:0.0,max:1.0}),
+    interval: FloatParam::new("B interval (semitones)",7.0,FloatRange::Linear{min:-12.0,max:12.0}),
+    volume: FloatParam::new("Output level",0.28,FloatRange::Linear{min:0.0,max:0.65}),
+    monitor: FloatParam::new("Listen",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+    rotate: FloatParam::new("Auto rotate",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+    scanrate: FloatParam::new("Rotation / second",0.12,FloatRange::Linear{min:0.02,max:2.0}),
+    audio_input: FloatParam::new("Audio Input",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+}}}
+impl QuadratureControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.theta,&self.gamma,&self.carrier,&self.wave_a,&self.wave_b,&self.brightness_a,&self.brightness_b,&self.level_a,&self.level_b,&self.interval,&self.volume,&self.monitor,&self.rotate,&self.scanrate,&self.audio_input]}}
+#[derive(Params)]
+pub struct KatanaControls {
+ #[id="katana_position"] pub position: FloatParam,
+ #[id="katana_depth"] pub depth: FloatParam,
+ #[id="katana_rate"] pub rate: FloatParam,
+ #[id="katana_speed"] pub speed: FloatParam,
+ #[id="katana_angle"] pub angle: FloatParam,
+ #[id="katana_texture"] pub texture: FloatParam,
+ #[id="katana_width"] pub width: FloatParam,
+ #[id="katana_volume"] pub volume: FloatParam,
+ #[id="katana_pair"] pub pair: FloatParam,
+ #[id="katana_material_a"] pub material_a: FloatParam,
+ #[id="katana_shape_a"] pub shape_a: FloatParam,
+ #[id="katana_material_b"] pub material_b: FloatParam,
+ #[id="katana_shape_b"] pub shape_b: FloatParam,
+}
+impl Default for KatanaControls {fn default()->Self{Self{
+ position: FloatParam::new("Interaction position",-0.55,FloatRange::Linear{min:-1.0,max:1.0}),
+ depth: FloatParam::new("Motion depth",1.0,FloatRange::Linear{min:0.0,max:1.5}),
+ rate: FloatParam::new("Motion rate · Hz",2.0,FloatRange::Linear{min:0.0,max:1200.0}),
+ speed: FloatParam::new("Impact speed · m/s",10.0,FloatRange::Linear{min:0.0,max:40.0}),
+ angle: FloatParam::new("Contact angle",61.0,FloatRange::Linear{min:0.0,max:90.0}),
+ texture: FloatParam::new("Sustained excitation",0.32,FloatRange::Linear{min:0.0,max:1.0}),
+ width: FloatParam::new("Compression width",0.035,FloatRange::Linear{min:0.002,max:0.5}),
+ volume: FloatParam::new("Output",0.75,FloatRange::Linear{min:0.0,max:1.0}),
+ pair: FloatParam::new("Specimen dimensions",0.0,FloatRange::Linear{min:0.0,max:2.0}).with_step_size(1.),
+ material_a: FloatParam::new("A material",0.0,FloatRange::Linear{min:0.0,max:5.0}).with_step_size(1.),
+ shape_a: FloatParam::new("A shape",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ material_b: FloatParam::new("B material",0.0,FloatRange::Linear{min:0.0,max:5.0}).with_step_size(1.),
+ shape_b: FloatParam::new("B shape",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+}}}
+impl KatanaControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.position,&self.depth,&self.rate,&self.speed,&self.angle,&self.texture,&self.width,&self.volume,&self.pair,&self.material_a,&self.shape_a,&self.material_b,&self.shape_b]}}
+#[derive(Params)]
+pub struct SodaControls {
+ #[id="soda_rate"] pub rate: FloatParam,
+ #[id="soda_depth"] pub depth: FloatParam,
+ #[id="soda_bias"] pub bias: FloatParam,
+ #[id="soda_flow"] pub flow: FloatParam,
+ #[id="soda_radius"] pub radius: FloatParam,
+ #[id="soda_spread"] pub spread: FloatParam,
+ #[id="soda_coupling"] pub coupling: FloatParam,
+ #[id="soda_cavities"] pub cavities: FloatParam,
+ #[id="soda_turbulence"] pub turbulence: FloatParam,
+ #[id="soda_viscosity"] pub viscosity: FloatParam,
+ #[id="soda_gas"] pub gas: FloatParam,
+ #[id="soda_mix"] pub mix: FloatParam,
+ #[id="soda_volume"] pub volume: FloatParam,
+ #[id="soda_gate"] pub gate: FloatParam,
+ #[id="soda_liquid_a"] pub liquid_a: FloatParam,
+ #[id="soda_liquid_b"] pub liquid_b: FloatParam,
+ #[id="soda_listener"] pub listener: FloatParam,
+}
+impl Default for SodaControls {fn default()->Self{Self{
+ rate: FloatParam::new("Pressure cycle · Hz",32.0,FloatRange::Skewed{min:0.0,max:1000.0,factor:FloatRange::skew_factor(-2.)}),
+ depth: FloatParam::new("Pressure swing · kPa",42.0,FloatRange::Linear{min:0.0,max:140.0}),
+ bias: FloatParam::new("Mean absolute pressure · kPa",101.0,FloatRange::Linear{min:15.0,max:240.0}),
+ flow: FloatParam::new("Opposing jet speed · m/s",5.0,FloatRange::Linear{min:0.0,max:20.0}),
+ radius: FloatParam::new("Reference bubble radius · mm",4.4,FloatRange::Skewed{min:1.0,max:16.0,factor:FloatRange::skew_factor(-2.)}),
+ spread: FloatParam::new("Radius dispersion",0.64,FloatRange::Linear{min:0.0,max:1.0}),
+ coupling: FloatParam::new("Acoustic coupling",0.55,FloatRange::Linear{min:0.0,max:1.0}),
+ cavities: FloatParam::new("Vapor nucleation",0.45,FloatRange::Linear{min:0.0,max:1.0}),
+ turbulence: FloatParam::new("Flow turbulence",0.46,FloatRange::Linear{min:0.0,max:1.0}),
+ viscosity: FloatParam::new("Viscosity multiplier",1.0,FloatRange::Skewed{min:0.25,max:12.0,factor:FloatRange::skew_factor(-2.)}),
+ gas: FloatParam::new("Gas / cavity radiation balance",0.65,FloatRange::Linear{min:0.0,max:1.0}),
+ mix: FloatParam::new("Reflected pressure",0.8,FloatRange::Linear{min:0.0,max:1.0}),
+ volume: FloatParam::new("Listening gain",0.68,FloatRange::Linear{min:0.0,max:1.0}),
+ gate: FloatParam::new("Hold pressure",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+ liquid_a: FloatParam::new("Liquid A",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ liquid_b: FloatParam::new("Liquid B",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ listener: FloatParam::new("Listening position",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+}}}
+impl SodaControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.rate,&self.depth,&self.bias,&self.flow,&self.radius,&self.spread,&self.coupling,&self.cavities,&self.turbulence,&self.viscosity,&self.gas,&self.mix,&self.volume,&self.gate,&self.liquid_a,&self.liquid_b,&self.listener]}}
+#[derive(Params)]
+pub struct GlassworkControls {
+ #[id="glasswork_load"] pub load: FloatParam,
+ #[id="glasswork_rate"] pub rate: FloatParam,
+ #[id="glasswork_depth"] pub depth: FloatParam,
+ #[id="glasswork_regen"] pub regen: FloatParam,
+ #[id="glasswork_branch"] pub branch: FloatParam,
+ #[id="glasswork_sweep"] pub sweep: FloatParam,
+ #[id="glasswork_position"] pub position: FloatParam,
+ #[id="glasswork_ring"] pub ring: FloatParam,
+ #[id="glasswork_crack"] pub crack: FloatParam,
+ #[id="glasswork_volume"] pub volume: FloatParam,
+ #[id="glasswork_material"] pub material: FloatParam,
+ #[id="glasswork_shape_a"] pub shape_a: FloatParam,
+ #[id="glasswork_shape_b"] pub shape_b: FloatParam,
+ #[id="glasswork_room"] pub room: FloatParam,
+ #[id="glasswork_gate"] pub gate: FloatParam,
+}
+impl Default for GlassworkControls {fn default()->Self{Self{
+ load: FloatParam::new("Load · indentation / 20 µm",0.68,FloatRange::Linear{min:0.0,max:1.45}),
+ rate: FloatParam::new("Cycle rate · Hz",5.0,FloatRange::Skewed{min:0.0,max:650.0,factor:FloatRange::skew_factor(-2.)}),
+ depth: FloatParam::new("Indentation modulation",0.28,FloatRange::Linear{min:0.0,max:0.9}),
+ regen: FloatParam::new("Regeneration · s⁻¹",2.0,FloatRange::Linear{min:0.0,max:9.0}),
+ branch: FloatParam::new("Crack tip coupling",0.65,FloatRange::Linear{min:0.0,max:1.0}),
+ sweep: FloatParam::new("Contact travel",0.16,FloatRange::Linear{min:0.0,max:1.0}),
+ position: FloatParam::new("Contact position",0.43,FloatRange::Linear{min:0.12,max:0.88}),
+ ring: FloatParam::new("Plate radiation",0.62,FloatRange::Linear{min:0.0,max:1.0}),
+ crack: FloatParam::new("Acoustic emission",0.84,FloatRange::Linear{min:0.0,max:1.0}),
+ volume: FloatParam::new("Output",0.65,FloatRange::Linear{min:0.0,max:1.0}),
+ material: FloatParam::new("Glass composition",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ shape_a: FloatParam::new("Body A",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ shape_b: FloatParam::new("Body B",2.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ room: FloatParam::new("Acoustic space",1.0,FloatRange::Linear{min:0.0,max:2.0}).with_step_size(1.),
+ gate: FloatParam::new("Hold load",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+}}}
+impl GlassworkControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.load,&self.rate,&self.depth,&self.regen,&self.branch,&self.sweep,&self.position,&self.ring,&self.crack,&self.volume,&self.material,&self.shape_a,&self.shape_b,&self.room,&self.gate]}}
+#[derive(Params)]
+pub struct ElasticizedControls {
+ #[id="elasticized_compression"] pub compression: FloatParam,
+ #[id="elasticized_speed"] pub speed: FloatParam,
+ #[id="elasticized_adhesion"] pub adhesion: FloatParam,
+ #[id="elasticized_roughness"] pub roughness: FloatParam,
+ #[id="elasticized_radius"] pub radius: FloatParam,
+ #[id="elasticized_thickness"] pub thickness: FloatParam,
+ #[id="elasticized_motion"] pub motion: FloatParam,
+ #[id="elasticized_rate"] pub rate: FloatParam,
+ #[id="elasticized_tilt"] pub tilt: FloatParam,
+ #[id="elasticized_volume"] pub volume: FloatParam,
+ #[id="elasticized_ring"] pub ring: FloatParam,
+ #[id="elasticized_rubber"] pub rubber: FloatParam,
+ #[id="elasticized_steel"] pub steel: FloatParam,
+ #[id="elasticized_room"] pub room: FloatParam,
+ #[id="elasticized_contact"] pub contact: FloatParam,
+}
+impl Default for ElasticizedControls {fn default()->Self{Self{
+ compression: FloatParam::new("Compression",0.24,FloatRange::Linear{min:-0.05,max:0.55}),
+ speed: FloatParam::new("Slip drive · m/s",0.22,FloatRange::Skewed{min:0.0,max:6.0,factor:FloatRange::skew_factor(-2.)}),
+ adhesion: FloatParam::new("Adhesion",0.86,FloatRange::Linear{min:0.0,max:1.0}),
+ roughness: FloatParam::new("Surface roughness",0.31,FloatRange::Linear{min:0.0,max:1.0}),
+ radius: FloatParam::new("Pad radius · mm",6.5,FloatRange::Linear{min:3.0,max:13.0}),
+ thickness: FloatParam::new("Pad thickness · mm",8.0,FloatRange::Linear{min:3.0,max:20.0}),
+ motion: FloatParam::new("Normal oscillation depth",0.0,FloatRange::Linear{min:0.0,max:0.55}),
+ rate: FloatParam::new("Normal oscillation · Hz",2.0,FloatRange::Skewed{min:0.0,max:900.0,factor:FloatRange::skew_factor(-2.)}),
+ tilt: FloatParam::new("Load asymmetry",0.18,FloatRange::Linear{min:0.0,max:1.0}),
+ volume: FloatParam::new("Output",0.72,FloatRange::Linear{min:0.0,max:1.0}),
+ ring: FloatParam::new("Steel radiation",0.62,FloatRange::Linear{min:0.0,max:1.0}),
+ rubber: FloatParam::new("Rubber compound",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ steel: FloatParam::new("Steel body",0.0,FloatRange::Linear{min:0.0,max:3.0}).with_step_size(1.),
+ room: FloatParam::new("Acoustic space",1.0,FloatRange::Linear{min:0.0,max:2.0}).with_step_size(1.),
+ contact: FloatParam::new("Hold contact",0.0,FloatRange::Linear{min:0.0,max:1.0}).with_step_size(1.),
+}}}
+impl ElasticizedControls {pub fn floats(&self)->Vec<&FloatParam>{vec![&self.compression,&self.speed,&self.adhesion,&self.roughness,&self.radius,&self.thickness,&self.motion,&self.rate,&self.tilt,&self.volume,&self.ring,&self.rubber,&self.steel,&self.room,&self.contact]}}
 #[derive(Params, Default)]
 pub struct EngineControls {
     #[nested(group = "Kick Foundry")]
@@ -2598,7 +2872,7 @@ pub struct EngineControls {
     pub excitable: ExcitableControls,
     #[nested(group = "Soliton Racetrack")]
     pub soliton: SolitonControls,
-    #[nested(group = "Omni Synth")]
+    #[nested(group = "Thriftshop Synth")]
     pub omni: OmniControls,
     #[nested(group = "Material Piano")]
     pub piano: PianoControls,
@@ -2618,6 +2892,20 @@ pub struct EngineControls {
     pub percolation: PercolationControls,
     #[nested(group="Ubiquitin")]
     pub ubiquitin: UbiquitinControls,
+    #[nested(group="Moonshine")]
+    pub moonshine: MoonshineControls,
+    #[nested(group="PNEUMA")]
+    pub pneuma: PneumaControls,
+    #[nested(group="Quadrature")]
+    pub quadrature: QuadratureControls,
+    #[nested(group="Katana")]
+    pub katana: KatanaControls,
+    #[nested(group="Soda")]
+    pub soda: SodaControls,
+    #[nested(group="Glasswork")]
+    pub glasswork: GlassworkControls,
+    #[nested(group="Elasticized")]
+    pub elasticized: ElasticizedControls,
 }
 impl EngineControls {
     pub fn floats(&self, e: Engine) -> Vec<&FloatParam> {
@@ -2639,6 +2927,13 @@ impl EngineControls {
             Engine::Prism => self.prism.floats(),
             Engine::Loom => self.loom.floats(),
             Engine::Percolation => self.percolation.floats(),
+            Engine::Pneuma => self.pneuma.floats(),
+            Engine::Quadrature => self.quadrature.floats(),
+            Engine::Katana => self.katana.floats(),
+            Engine::Soda => self.soda.floats(),
+            Engine::Glasswork => self.glasswork.floats(),
+            Engine::Elasticized => self.elasticized.floats(),
+            Engine::Moonshine => self.moonshine.floats(),
             Engine::Ubiquitin => self.ubiquitin.floats(),
             _ => vec![],
         }
@@ -2646,6 +2941,13 @@ impl EngineControls {
     pub fn patch(&self, e: Engine, seed: [u32; 4]) -> Patch {
         let mut p = Patch::new(e);
         p.seed = seed;
+        if e==Engine::Elasticized {for (i,v) in self.elasticized.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Glasswork {for (i,v) in self.glasswork.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Soda {for (i,v) in self.soda.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Katana {for (i,v) in self.katana.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Quadrature {for (i,v) in self.quadrature.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Pneuma {for (i,v) in self.pneuma.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
+        if e==Engine::Moonshine {for (i,v) in self.moonshine.floats().iter().enumerate(){p.values[i]=v.value() as f64;}return p;}
         match e {
             Engine::Ubiquitin=>{p.values[0]=self.ubiquitin.modes.value() as f64;p.values[1]=self.ubiquitin.band.value() as f64;p.values[2]=self.ubiquitin.mapping.value() as f64;p.values[3]=self.ubiquitin.low.value() as f64;p.values[4]=self.ubiquitin.high.value() as f64;p.values[5]=self.ubiquitin.excitation.value() as f64;p.values[6]=self.ubiquitin.axis.value() as f64;p.values[7]=self.ubiquitin.level.value() as f64;p.values[8]=self.ubiquitin.release.value() as f64;},
             Engine::Percolation => {
@@ -2715,6 +3017,8 @@ impl EngineControls {
                 p.values[3] = self.egress.y.value() as f64;
                 p.values[4] = self.egress.pitch.value() as f64;
                 p.values[5] = self.egress.level.value() as f64;
+                p.values[6] = self.egress.force.value() as f64;
+                p.values[7] = self.egress.softbody.value() as f64;
             }
             Engine::Snow => {
                 p.values[0] = self.snow.mode.value() as f64;
@@ -2724,6 +3028,10 @@ impl EngineControls {
                 p.values[4] = self.snow.release.value() as f64;
                 p.values[5] = self.snow.space.value() as f64;
                 p.values[6] = self.snow.volume.value() as f64;
+                p.values[7] = self.snow.motor.value() as f64;
+                p.values[8] = self.snow.motor_rate.value() as f64;
+                p.values[9] = self.snow.random_voice.value() as f64;
+                p.values[10] = self.snow.free_motor.value() as f64;
             }
             Engine::Tube => {
                 p.values[0] = self.tube.rate.value() as f64;

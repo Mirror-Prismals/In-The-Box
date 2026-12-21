@@ -118,3 +118,29 @@ fn musical_factory_presets_have_audible_processing_and_native_amp_tails() {
     }
     assert!(failures.is_empty(), "{}", failures.join("; "));
 }
+
+#[test]
+fn pneuma_embedded_parameters_and_modulation_reach_the_audio(){
+    let controls=||{let c=HyacinthUltraControls::default();for osc in &c.oscillators{configure(&osc.enabled,false);}lane(&c,0,Engine::Pneuma,0.7,0.,0);c};
+    let baseline=render(controls(),500,350,60);
+    assert!(baseline.iter().flatten().all(|x|x.is_finite()));assert!(energy(&baseline)>1e-5);
+    let changed=controls();configure(&changed.engine(0).engines.pneuma.pressure_pa,320.);
+    let higher_pressure=render(changed,500,350,60);
+    assert!(difference(&baseline,&higher_pressure)>0.01);
+    let modulated=controls();let r=&modulated.routes[0];
+    configure(&r.source,5);configure(&r.engine_target,crate::ultra_controls::engine_target(0,Engine::Pneuma,5).unwrap() as i32);configure(&r.amount,0.8);
+    let moving=render(modulated,500,350,60);assert!(difference(&baseline,&moving)>1e-5);
+    assert!(baseline[450*48..].iter().all(|frame|frame.iter().all(|x|x.abs()<1e-6)));
+}
+
+#[test]
+fn quadrature_midi_and_phase_modulation_reach_the_embedded_audio(){
+    let controls=||{let c=HyacinthUltraControls::default();for osc in &c.oscillators{configure(&osc.enabled,false);}lane(&c,0,Engine::Quadrature,0.7,0.,0);c};
+    let baseline=render(controls(),700,350,60);assert!(energy(&baseline)>1e-5);
+    let modulated=controls();let r=&modulated.routes[0];configure(&r.source,5);configure(&r.engine_target,crate::ultra_controls::engine_target(0,Engine::Quadrature,0).unwrap()as i32);configure(&r.amount,0.25);
+    let moving=render(modulated,700,350,60);assert!(difference(&baseline,&moving)>0.001);
+    let shaped=controls();let r=&shaped.routes[0];configure(&r.source,1);configure(&r.engine_target,crate::ultra_controls::engine_target(0,Engine::Quadrature,10).unwrap()as i32);configure(&r.amount,1.);
+    assert!(crate::ultra_modulation::ModulationConfig::from_controls(&shaped).voice_amps[0].is_none());
+    let envelope=render(shaped,700,350,60);assert!(energy(&envelope)>1e-5);
+    assert!(envelope[650*48..].iter().flatten().all(|x|x.abs()<1e-6));
+}

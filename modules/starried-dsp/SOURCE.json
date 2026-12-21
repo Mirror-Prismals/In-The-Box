@@ -11,5 +11,16 @@
     "src/State.h": "ed920605fed4d2ae1160b986e99e0f04e25291426a63dd5ac23751c7a57f0474",
     "src/Processor.h": "ae8966810b844cb1355e74893a91d087299e4b065505f32ccb9ae6d955125432",
     "src/Processor.cpp": "754e8fc5d693334fecbbd1322e0d5d6dc61db1b569f1a982e4eeb7fe92a6849b"
+  },
+  "resonator_extension": {
+    "source": "EffectsLab",
+    "files": {
+      "EffectsLab/src/resonator.rs": "93d82fb48d93c8d045410f5cd9384eb579df7d3424a52ad3a53140523a4be550",
+      "EffectsLab/src/delay.rs": "63df4348e2431986aa50c495df8e64048fed31d1008b30f65a80e475848c26d9",
+      "EffectsLab/src/dsp.rs": "cab3f3370d6876268655ce799ece062c8c2e236bbcae70f0755cdd4f14cb6f55",
+      "EffectsLab/src/params.rs": "e2c506953d2c8cbb8d94df3f76ee4105c9a19699cd216eef1287a21d21a26d4f"
+    },
+    "port": "S / Resonator; network signal equations unchanged; added read-only levels accessor; reverb-only smoothing/mix adapter in s.rs",
+    "reference": "reference/resonator.f32le: original network; 48 kHz; Single, Dual, Ping-pong; 8192 stereo f32 frames per mode; impulses at frames 0 and 17"
   }
 }

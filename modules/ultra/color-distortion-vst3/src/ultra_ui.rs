@@ -88,7 +88,7 @@ fn choice(
         set(setter, p, v);
     }
 }
-fn target_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSetter>) {
+fn target_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSetter>,controls:&UltraControls) {
     let before = route.target_index();
     let mut index = before;
     egui::ComboBox::from_id_salt(("mod-target", route as *const ModRoute as usize))
@@ -97,11 +97,14 @@ fn target_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSette
         .selected_text(TARGET_NAMES[before])
         .show_ui(ui, |ui| {
             for (i, name) in TARGET_NAMES.iter().enumerate() {
+                if !controls.modulation_target_available(i){continue;}
                 ui.selectable_value(&mut index, i, *name);
             }
         });
     if index != before {
+        if route.is_empty() && route.amount.value() == 0. { set(setter, &route.amount, 1.); }
         let (legacy, extended) = ModRoute::target_values(index);
+        set(setter,&route.spectral_target,if index>=crate::ultra_params::SPECTRAL_TARGET_START {(index-crate::ultra_params::SPECTRAL_TARGET_START+1)as i32}else{0});
         if extended != route.extended_target.value() {
             set(setter, &route.extended_target, extended);
         }
@@ -123,7 +126,9 @@ fn source_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSette
             }
         });
     if source != before {
+        if route.is_empty() && route.amount.value() == 0. { set(setter, &route.amount, 1.); }
         let (legacy, extended) = ModRoute::source_values(source);
+        set(setter, &route.motion_source, source.saturating_sub(34) as i32);
         set(setter, &route.extended_source, extended);
         set(setter, &route.source, legacy);
     }
@@ -131,7 +136,7 @@ fn source_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSette
 fn filter_choice(ui: &mut egui::Ui, filter: &FilterControls, setter: Option<&ParamSetter>) {
     let before = filter.mode();
     let mut mode = before;
-    let labels = ["Low-pass", "High-pass", "Band-pass", "Notch", "Comb"];
+    let labels = ["Low-pass", "High-pass", "Band-pass", "Notch", "Comb", "Surprise", "Thermal", "Gravity", "Temporal"];
     egui::ComboBox::from_id_salt(("filter-mode", filter as *const FilterControls as usize))
         .width(180.)
         .selected_text(labels[mode as usize])
@@ -141,8 +146,12 @@ fn filter_choice(ui: &mut egui::Ui, filter: &FilterControls, setter: Option<&Par
             }
         });
     if mode != before {
+        if filter.temporal_mode.value()!=(mode==8){set(setter,&filter.temporal_mode,mode==8);}
+        if filter.gravity_mode.value()!=(mode==7){set(setter,&filter.gravity_mode,mode==7);}
+        if filter.thermal_mode.value()!=(mode==6){set(setter,&filter.thermal_mode,mode==6);}
+        if filter.surprise_mode.value()!=(mode==FilterControls::SURPRISE_MODE){set(setter,&filter.surprise_mode,mode==FilterControls::SURPRISE_MODE);}
         let comb = mode == FilterControls::COMB_MODE;
-        if !comb && filter.kind.value() != i32::from(mode) {
+        if mode<4 && filter.kind.value() != i32::from(mode) {
             set(setter, &filter.kind, i32::from(mode));
         }
         // If leaving Comb, set the classic mode before removing the override.
@@ -229,13 +238,19 @@ fn glissando(
     .on_disabled_hover_text("Glissando is available in MIDI trigger mode.");
 }
 
-fn slider(
+fn slider(ui: &mut egui::Ui, p: &FloatParam, label: &str, setter: Option<&ParamSetter>) -> egui::Response {
+    routed_slider(ui, p, label, setter, None)
+}
+
+fn routed_slider(
     ui: &mut egui::Ui,
     p: &FloatParam,
     label: &str,
     setter: Option<&ParamSetter>,
+    target: Option<usize>,
 ) -> egui::Response {
-    let mut v = p.unmodulated_normalized_value();
+    let mut v = target.and_then(|id| mirror_rack_modulation::ui::display_offset(ui.ctx(), id as u32))
+        .map_or_else(|| p.unmodulated_normalized_value(), |offset| p.preview_normalized(p.value() + offset).clamp(0., 1.));
     let r = ui
         .push_id(("ultra-slider", p as *const FloatParam as usize), |ui| {
             ui.add(
@@ -345,6 +360,7 @@ fn knob(
             }
         }
     }
+    let live_value = live_value.or_else(|| mirror_rack_modulation::ui::widget_offset(ui.ctx(), &response).map(|v| p.preview_plain((p.modulated_normalized_value() + v).clamp(0., 1.))));
     let display_value = live_value.filter(|_| !editing_base);
     if let Some(value) = display_value {
         normalized = p.preview_normalized(value);
@@ -465,9 +481,9 @@ fn draw_right(
     });
     let mode_id = state_id("ultra_modulator_tab");
     let mut mode = ctx.data_mut(|d| d.get_temp::<usize>(mode_id)).unwrap_or(0);
-    within(ui, 1030., 149., 375., 28., "modulator_select", |ui| {
-        ui.horizontal(|ui| {
-            for (i, label) in ["ENVELOPES", "LFOS", "FILTERS", "LAB CLIP"]
+    within(ui, 1030., 149., 375., 45., "modulator_select", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in ["ENVELOPES", "LFOS", "FILTERS", "LAB CLIP", "MACROS", "SEQ"]
                 .iter()
                 .enumerate()
             {
@@ -477,6 +493,18 @@ fn draw_right(
     });
     ctx.data_mut(|d| d.insert_temp(mode_id, mode));
     match mode {
+        4 => {
+            for i in 0..4 {
+                let x=1118.+(i%2)as f32*200.;let y=321.+(i/2)as f32*191.;
+                knob(ui,Pos2::new(x,y),&c.motion.macros[i].value,&format!("MACRO {}",i+1),setter,None);
+                within(ui,x-70.,y-110.,160.,28.,("macro-source",i),|ui|{ui.horizontal(|ui|{ui.label(format!("Macro {}",i+1));routing.source(ui,35+i);});});
+            }
+        }
+        5 => {
+            within(ui,1050.,205.,345.,520.,"motion-sources",|ui|{
+                surprise_controls::motion::sequences(ui,&c.motion,setter,|ui,i|{routing.source(ui,35+i);});
+            });
+        }
         0 => {
             let id = state_id("ultra_envelope_tab");
             let mut n = ctx.data_mut(|d| d.get_temp::<usize>(id)).unwrap_or(0);
@@ -522,7 +550,7 @@ fn draw_right(
                 ui,
                 Pos2::new(1318., 330.),
                 &l.beats,
-                "BEATS / CYCLE",
+                "SYNC RATE",
                 setter,
                 None,
             );
@@ -540,8 +568,14 @@ fn draw_right(
                 });
             });
             within(ui, 1060., 504., 330., 70., "lfo_options", |ui| {
-                check(ui, &l.sync, "TEMPO SYNC", setter);
-                ui.add_space(12.);
+                surprise_controls::motion::timing(ui,&l.hz,&l.sync,&l.beats,setter);
+                ui.horizontal(|ui| {
+                    ui.label("START PHASE");
+                    let mut degrees = l.start_phase.value();
+                    let response = ui.add_enabled(setter.is_some(), egui::DragValue::new(&mut degrees)
+                        .range(0.0..=360.0).speed(1.0).suffix("°"));
+                    apply_float_edit(setter, &l.start_phase, degrees, &response);
+                });
                 check(ui, &l.retrigger, "RETRIGGER ON MIDI NOTE", setter);
             });
         }
@@ -593,27 +627,31 @@ fn draw_right(
             let cutoff = knob(
                 ui,
                 Pos2::new(1118., 330.),
-                &f.cutoff,
-                "CUTOFF",
+                if f.temporal_mode.value(){&f.temporal.density}else if f.gravity_mode.value(){&f.gravity.center}else if f.thermal_mode.value(){&f.thermal.temperature}else if f.surprise_mode.value(){&f.surprise.focus}else{&f.cutoff},
+                if f.temporal_mode.value(){"DENSITY"}else if f.gravity_mode.value(){"CENTER"}else if f.thermal_mode.value(){"TEMPERATURE"}else if f.surprise_mode.value(){"FOCUS"}else{"CUTOFF"},
                 setter,
-                d.filter_value(n, 0),
+                if f.surprise_mode.value()||f.thermal_mode.value()||f.gravity_mode.value()||f.temporal_mode.value(){None}else{d.filter_value(n, 0)},
             );
-            routing.knob_destination(ui, &cutoff, FILTER_TARGET_START + 2 * n);
+            routing.knob_destination(ui,&cutoff,if let Some(kind)=f.spectral_kind(){crate::ultra_params::SPECTRAL_TARGET_START+36*n+match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>9,surprise_dsp::Kind::Gravity=>18,surprise_dsp::Kind::Temporal=>27}+0}else{FILTER_TARGET_START+2*n+0});
             let resonance = knob(
                 ui,
                 Pos2::new(1318., 330.),
-                &f.resonance,
-                "RESONANCE",
+                if f.temporal_mode.value(){&f.temporal.dispersion}else if f.gravity_mode.value(){&f.gravity.gravity}else if f.thermal_mode.value(){&f.thermal.pressure}else if f.surprise_mode.value(){&f.surprise.expectation}else{&f.resonance},
+                if f.temporal_mode.value(){"DISPERSION"}else if f.gravity_mode.value(){"GRAVITY"}else if f.thermal_mode.value(){"PRESSURE"}else if f.surprise_mode.value(){"EXPECTATION"}else{"RESONANCE"},
                 setter,
-                d.filter_value(n, 1),
+                if f.surprise_mode.value()||f.thermal_mode.value()||f.gravity_mode.value()||f.temporal_mode.value(){None}else{d.filter_value(n, 1)},
             );
-            routing.knob_destination(ui, &resonance, FILTER_TARGET_START + 2 * n + 1);
+            routing.knob_destination(ui,&resonance,if let Some(kind)=f.spectral_kind(){crate::ultra_params::SPECTRAL_TARGET_START+36*n+match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>9,surprise_dsp::Kind::Gravity=>18,surprise_dsp::Kind::Temporal=>27}+1}else{FILTER_TARGET_START+2*n+1});
             within(ui, 1060., 447., 330., 36., "filter_shape", |ui| {
                 ui.horizontal(|ui| {
                     check(ui, &f.enabled, "ENABLED", setter);
                     filter_choice(ui, f, setter);
                 });
             });
+            if f.temporal_mode.value(){within(ui,1060.,474.,330.,30.,"temporal-details",|ui|{surprise_controls::temporal_details_routed(ui,&f.temporal,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+27+i));});}
+            else if f.gravity_mode.value(){within(ui,1060.,474.,330.,30.,"gravity-details",|ui|{surprise_controls::gravity_details_routed(ui,&f.gravity,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+18+i));});}
+            else if f.thermal_mode.value(){within(ui,1060.,474.,330.,30.,"thermal-details",|ui|{surprise_controls::thermal_details_routed(ui,&f.thermal,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+9+i));});}
+            else if f.surprise_mode.value(){within(ui,1060.,474.,330.,30.,"surprise-details",|ui|{surprise_controls::details_routed(ui,&f.surprise,setter,if n==0{"Filter A"}else{"Filter B"},|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+0+i));});}
             within(ui, 1060., 516., 330., 60., "filter_order", |ui| {
                 ui.label("FILTER ROUTING");
                 choice(
@@ -730,9 +768,9 @@ fn draw_bottom(
                         );
                     });
                     ui.add_space(7.);
-                    let level = slider(ui, &o.level, "LEVEL", setter);
+                    let level = routed_slider(ui, &o.level, "LEVEL", setter, Some(MIXER_LEVEL_TARGET_START + n));
                     routing.destination(ui, &level, MIXER_LEVEL_TARGET_START + n);
-                    let pan = slider(ui, &o.pan, "PAN", setter);
+                    let pan = routed_slider(ui, &o.pan, "PAN", setter, Some(8 + 8 * n));
                     routing.destination(ui, &pan, 8 + 8 * n);
                     ui.add_space(7.);
                     ui.horizontal(|ui| {
@@ -843,7 +881,7 @@ fn draw_bottom(
                                 for (i, r) in c.routes.iter().enumerate() {
                                     ui.label(format!("{:02}", i + 1));
                                     source_choice(ui, r, setter);
-                                    target_choice(ui, r, setter);
+                                    target_choice(ui, r, setter,c);
                                     slider(ui, &r.amount, "", setter);
                                     ui.label(format!("{:+.0}%", r.amount.value() * 100.));
                                     if ui
@@ -854,11 +892,12 @@ fn draw_bottom(
                                         .on_hover_text("Clear this modulation row")
                                         .clicked()
                                     {
+                                        set(setter, &r.motion_source, 0);
                                         set(setter, &r.source, 0);
                                         set(setter, &r.extended_source, 0);
                                         set(setter, &r.target, 0);
-                                        set(setter, &r.extended_target, 0);
-                                        set(setter, &r.amount, 0.);
+                                        set(setter, &r.extended_target, 0);set(setter,&r.spectral_target,0);
+                                        set(setter, &r.amount, 1.);
                                     }
                                     ui.end_row();
                                 }

@@ -1,0 +1,46 @@
+{
+  "name": "soda",
+  "source": "Hyacinth Ultra.blend",
+  "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+  "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+  "geometry_and_cameras_unchanged": true,
+  "saved_scene_structure_verified": true,
+  "lighting_unchanged": true,
+  "roughness_and_coat_unchanged": true,
+  "blender": "5.0.1",
+  "paint_srgb": {
+    "chassis": [
+      202,
+      107,
+      43
+    ],
+    "panel": [
+      155,
+      67,
+      22
+    ],
+    "inlay": [
+      181,
+      82,
+      26
+    ],
+    "tape": [
+      242,
+      171,
+      104
+    ]
+  },
+  "finish": "coated satin metal",
+  "faceplate": {
+    "file": "ultra-soda.png",
+    "width": 2160,
+    "height": 1470,
+    "sha256": "a900e35213afacb176172cc4015859a878e8062d85f449767cf1e04a0631678e"
+  },
+  "knob": {
+    "file": "ultra-knob-soda.png",
+    "width": 384,
+    "height": 384,
+    "sha256": "133e9e0e02e5447fcd8d64e8c5ecc4a7987b6aaa5468ef4c87cb0b991532f4d6"
+  }
+}

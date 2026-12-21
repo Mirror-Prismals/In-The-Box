@@ -1,0 +1,11 @@
+# Gravity
+
+Gravity is a separate filter type in Hyacinth and Color Distortion. `gravity.py` is the supplied SPECTRAL GRAVITY / 2050 LIVE source. Its standalone decoder/player/UI are replaced with the plug-in's existing routing and native controls.
+
+The stereo core retains 2048-point square-root Hann WOLA, a 512-frame hop, joint inter-frame phase estimates, midpoint peak ownership, centered cubic lobe scattering, signed attraction/repulsion, soft octave horizon, magnitude-dependent mass and inertia, onset-aware transient preservation, bounded energy matching, and the source limiter. All eight parameters and all four presets retain their supplied ranges and values. Zero gravity sets only the signed field strength to zero; existing motion releases through inertia. Transport changes restart the stream.
+
+Gravity now has its own execution plan. At 48 kHz and host blocks of at least 64 frames it uses preallocated inline processing: 1536 frames of WOLA alignment + 512 frames of hop collection = 2048 frames (42.67 ms), with no worker-queue padding. Smaller callback budgets use the separate 2560-frame worker plan; thresholds scale with sample rate. The graph aligns each selected law's actual latency in parallel/serial routing, bypass and host compensation. The expanded controls show the configured latency. No parameter IDs or ranges changed.
+
+`tools/reference.py` captures the four original presets and an extreme eight-control trajectory. Native maximum output differences are Lens/Repel 0, Collapse 7.46e-9, Drift 1.50e-8, and automation 5.97e-8. The regression bound is 1e-6. Additional tests verify analytic attraction/repulsion at 44.1/48 kHz, stereo anti-phase preservation, neutral reconstruction, exact dry delay, inertial release, silence, extreme controls at 8–768 kHz, all nine pairs of spectral laws in all routing orders, worker/offline equality, and the eight-control UI/release gesture.
+
+The native controls additionally offer 512-, 1024-, and 2048-sample STFT windows (quarter-window hops). 2048 retains the source default; smaller sizes trade spectral resolution for lower fixed latency. At 48 kHz on the direct path they measure 10.67, 21.33, and 42.67 ms respectively. See `../../surprise-dsp/reference/PORT.md` for scheduling, reference captures, and routing verification.

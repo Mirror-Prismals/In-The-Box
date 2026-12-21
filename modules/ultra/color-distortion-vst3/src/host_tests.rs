@@ -210,8 +210,19 @@ fn free_process_remains_exact_with_midi_events_present() {
     }
 }
 
+// Only the standalone build exports a VST3 class. The embedded rack owns
+// the host entry point and shares the same editor and saved parameter IDs.
+#[cfg(feature = "vst3")]
 #[test]
 fn host_metadata_matches_the_compiled_variant_and_exposes_midi() {
+    use crate::ultra::ColorDistortionUltra;
+    if cfg!(feature = "midi-instrument") {
+        assert_eq!(ColorDistortionUltra::NAME, "Color Distortion Original (midi)");
+        assert_eq!(ColorDistortionUltra::VST3_CLASS_ID, *b"MiraClrUltraMid1");
+    } else {
+        assert_eq!(ColorDistortionUltra::NAME, "Color Distortion Original (audio)");
+        assert_eq!(ColorDistortionUltra::VST3_CLASS_ID, *b"MiraClrUltraAud1");
+    }
     assert_eq!(InterferenceFeedback::MIDI_INPUT, MidiConfig::MidiCCs);
     if cfg!(feature = "midi-instrument") {
         assert_eq!(InterferenceFeedback::NAME, "Color Distortion (midi)");

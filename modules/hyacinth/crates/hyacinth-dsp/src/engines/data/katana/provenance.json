@@ -1,0 +1,51 @@
+{
+  "source_sha256": "f4e23a246f51aa661489340f2da788a411df80622602c27c9cc5fe1f3f840e89",
+  "model_rate": 48000,
+  "block": 512,
+  "materials": [
+    "Steel",
+    "Aluminum",
+    "Brass",
+    "Bronze",
+    "Copper",
+    "Titanium"
+  ],
+  "shapes": [
+    "Blade",
+    "Pipe",
+    "2\u00d74 bar",
+    "Rod"
+  ],
+  "variants": [
+    [
+      0.88,
+      1.0,
+      0.66,
+      1.02
+    ],
+    [
+      0.79,
+      0.88,
+      0.53,
+      -0.97
+    ],
+    [
+      1.18,
+      1.35,
+      0.66,
+      1.02
+    ],
+    [
+      0.81,
+      1.03,
+      0.53,
+      -0.97
+    ]
+  ],
+  "coefficients": {
+    "packets.bin": "8d38640658fbe52993b09f933f66b335c26c9c226a412e66c4876b5b53115256",
+    "bodies.z": "010dcc2ba9ca628741e0e2873db4075ccaea6ed939d95025ab04db6502641da6",
+    "rooms.z": "fd0ad376a53a9b7aa5e1b7b39540315e0dada43db946834e3446a9eeafd8bcb2"
+  },
+  "note": "Only physical and generated radiation/filter coefficients are bundled. Runtime output is newly synthesized."
+}

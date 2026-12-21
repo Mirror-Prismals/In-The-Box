@@ -52,3 +52,7 @@ parameter lookup preserve the tested audio bit-for-bit. The final full
 processor comparison covers 4.32 million frames per architecture, through
 384 kHz, including automated controls and long tails. See the workspace
 `CPU-OPTIMIZATION.md` for the loaded-VST benchmark and validation.
+
+## S / Resonator extension
+
+EffectsLab's four-resonator network is appended as internal identity 3, displayed between R and T by default. Existing Q/R/T IDs, order-slot ranges and audio are retained. S starts bypassed, including in imported sessions. Version 5 adds separate S selection/position fields rather than reinterpreting existing normalized host automation. Single, Dual and Ping-pong outputs are bit-identical to original EffectsLab reference samples at 48 kHz. The original interpolation, allpass diffusion, coupling, damping, position weighting, saturation, width and parameter smoothing remain. A read-only network-level accessor supplies S telemetry. Starried's chain bypass and shared peak protection wrap the source effect.

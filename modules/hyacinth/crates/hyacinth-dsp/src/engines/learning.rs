@@ -63,6 +63,7 @@ fn condition(trace: &mut [f32]) {
         *v = (*v as f64 * gain) as f32;
     }
 }
+#[derive(Clone)]
 pub struct Instrument {
     sr: f64,
     p: [f64; 16],
@@ -83,6 +84,7 @@ pub struct Instrument {
 
 /// A sounding note has its own pitch, phase, and output smoothing. The
 /// wavetable and learned state belong to the instrument, not to the note.
+#[derive(Clone)]
 pub(super) struct Voice {
     phase: [f64; 2],
     pitch: f64,
@@ -108,6 +110,7 @@ impl Voice {
         }
     }
 
+    pub(super) fn for_manual(sr:f64)->Self {Self::new(sr)}
     pub(super) fn for_note(sr: f64, note: u8) -> Self {
         let mut voice = Self::new(sr);
         voice.set_midi_pitch(Some(midi_hz(note)));

@@ -31,6 +31,7 @@ pub struct LfoConfig {
     /// 0 sine, 1 triangle, 2 ascending saw, 3 square, 4 sample and hold.
     pub shape: u8,
     pub retrigger: bool,
+    pub start_phase: f32,
     pub sync: bool,
     /// Quarter-note beats per complete LFO cycle.
     pub beats: f32,
@@ -41,6 +42,7 @@ impl Default for LfoConfig {
             hz: 1.0,
             shape: 0,
             retrigger: false,
+            start_phase: 0.,
             sync: false,
             beats: 1.0,
         }
@@ -162,7 +164,7 @@ impl Lfo {
     }
     fn frame(&mut self, c: LfoConfig, sr: f32, tempo: f32, trigger: bool) -> f32 {
         if trigger && c.retrigger {
-            self.phase = 0.0;
+            self.phase = (f64::from(c.start_phase) / 360.).fract();
             self.randomize();
         }
         let value = match c.shape {
@@ -525,6 +527,24 @@ mod tests {
         }
         result
     }
+    #[test]
+    fn start_phase_is_applied_on_retrigger_only() {
+        let mut cfg = LfoConfig::default();
+        let mut lfo = Lfo::new(0);
+        let sample = |lfo: &mut Lfo, cfg, trigger| lfo.frame(cfg, 48_000., 120., trigger);
+        cfg.retrigger = true;
+        for sync in [false, true] {
+            cfg.sync = sync;
+            for (phase, expected) in [(90., 1.), (270., -1.), (360., 0.)] {
+                cfg.start_phase = phase;
+                assert!((sample(&mut lfo, cfg, true) - expected).abs() < 1e-6);
+            }
+        }
+        cfg.start_phase = 90.;
+        cfg.retrigger = false;
+        assert!(sample(&mut lfo, cfg, true).abs() < 0.01);
+    }
+
     #[test]
     fn envelopes_release_only_after_last_key_and_pedal() {
         let mut m = Modulator::new(48000.0);

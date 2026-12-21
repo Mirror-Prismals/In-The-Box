@@ -101,18 +101,19 @@ impl Node {
             let index = match self.rack.engine {
                 Engine::Garden | Engine::Prism | Engine::Loom | Engine::Learning => Some(0),
                 Engine::Ember => Some(15),
+                Engine::Moonshine => Some(13),
                 _ => None,
             };
             if let Some(index) = index {
                 let s = &specs(self.rack.engine as usize)[index];
-                let value = if self.rack.engine == Engine::Ember {
+                let value = if matches!(self.rack.engine,Engine::Ember|Engine::Moonshine) {
                     f64::from(note)
                 } else {
                     440. * 2f64.powf((f64::from(note) - 69.) / 12.)
                 };
                 // Ember accepts the full MIDI note byte on its note entry
                 // point, including notes outside its on-screen selector.
-                let pitch = if self.rack.engine == Engine::Ember {
+                let pitch = if matches!(self.rack.engine,Engine::Ember|Engine::Moonshine) {
                     value
                 } else {
                     value.clamp(s.lo, s.hi)
@@ -167,6 +168,7 @@ pub struct GraphRenderer {
     env_release: f64,
 }
 impl GraphRenderer {
+    pub fn set_audio_input(&mut self,input:[f32;2]){for node in self.nodes.iter_mut().flatten(){node.rack.set_audio_input(input);}}
     pub fn new(sr: f64) -> Self {
         let mut graph = Self {
             sr,
@@ -283,6 +285,7 @@ impl GraphRenderer {
             }
         }
     }
+    pub fn set_rate_lock(&mut self,on:bool,note:u8){for n in self.nodes.iter_mut().flatten(){n.rack.set_rate_lock(on,note);}}
     pub fn set_midi_mode(&mut self,on:bool){for n in self.nodes.iter_mut().flatten(){n.rack.set_midi_mode(on);}}
     pub fn set_running(&mut self, running: bool) {
         if running == self.running {

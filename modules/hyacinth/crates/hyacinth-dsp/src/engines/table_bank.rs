@@ -114,6 +114,7 @@ pub(super) fn band(sr: f64, highest_hz: f64) -> (usize, usize, f64) {
     let level = ((127. / allowed).log2() + 1.).clamp(0., 6.);
     (level as usize, (level as usize + 1).min(6), level.fract())
 }
+#[derive(Clone)]
 pub(super) struct Player {
     old: [Bank; 2],
     current: [Bank; 2],

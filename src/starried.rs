@@ -11,15 +11,59 @@ use std::{
     },
 };
 
-const ENGINE_COUNT: usize = 3;
+const ENGINE_COUNT: usize = 4;
 const STATE_KEY: &str = "state";
 
 // Size/space changes rebuild delay networks. They remain normal host controls,
 // but are deliberately not continuous cross-module modulation destinations.
 const RACK_CONTINUOUS_IDS: &[usize] = &[
-    QDecay, QFlux, QDamping, QWet, QLevel, CDecay, CDamping, CMotion, CDrive, CCharacter, CWet,
-    CLevel, TDecay, THeat, TCooling, TMotion, TColor, TWet, TOutput, TSpeed, TMomentum, TTension,
-    TCuriosity, TDamping, TWidth, TPredelay, TInput,
+    QDecay,
+    QFlux,
+    QDamping,
+    QWet,
+    QLevel,
+    CDecay,
+    CDamping,
+    CMotion,
+    CDrive,
+    CCharacter,
+    CWet,
+    CLevel,
+    TDecay,
+    THeat,
+    TCooling,
+    TMotion,
+    TColor,
+    TWet,
+    TOutput,
+    TSpeed,
+    TMomentum,
+    TTension,
+    TCuriosity,
+    TDamping,
+    TWidth,
+    TPredelay,
+    TInput,
+    SMix,
+    SDecay,
+    SCoupling,
+    SDispersion,
+    SDamping,
+    SWidth,
+    SExcite,
+    SListen,
+    SDrive,
+    SOutput,
+    SLength1,
+    SLength2,
+    SLength3,
+    SLength4,
+    SRightLength1,
+    SRightLength2,
+    SRightLength3,
+    SRightLength4,
+    SLeftDelay,
+    SRightDelay,
 ];
 pub fn rack_target_supported(id: usize) -> bool {
     RACK_CONTINUOUS_IDS.contains(&id)
@@ -60,6 +104,8 @@ impl Default for StarriedControls {
                     OrderSlot0,
                     OrderSlot1,
                     OrderSlot2,
+                    SSelected,
+                    SPosition,
                 ]
                 .contains(&id)
                 {
@@ -145,14 +191,19 @@ impl StarriedControls {
             Scale::Choice | Scale::Boolean => definition.normalized(definition.plain(value)),
             _ => value,
         };
-        if (BranchEnabled0..=BranchEnabled2).contains(&id) {
+        if (BranchEnabled0..=BranchEnabled2).contains(&id) || id == SEnabled {
             self.store_exact(ParallelMode, 1.);
+        }
+        if id == SSelected && self.value(ParallelMode) < 0.5 && value > 0.5 {
+            for index in 0..ENGINE_COUNT {
+                self.set_once(branch_id(index), f64::from(index == 3), gui);
+            }
         }
         if id == Engine && self.value(ParallelMode) < 0.5 {
             self.edit_generation.fetch_add(1, Ordering::AcqRel);
             let engine = definition.plain(value) as usize;
             for index in 0..ENGINE_COUNT {
-                self.set_once(BranchEnabled0 + index, f64::from(index == engine), gui);
+                self.set_once(branch_id(index), f64::from(index == engine), gui);
             }
             self.write_host_value(id, value, gui);
             self.edit_generation.fetch_add(1, Ordering::Release);
@@ -188,22 +239,24 @@ impl StarriedControls {
         if !valid_values(&values) {
             return;
         }
-        let mut order = [values[OrderSlot0], values[OrderSlot1], values[OrderSlot2]];
+        let mut order = engine_order(&values);
         if from < to {
             order[from..=to].rotate_left(1);
         } else {
             order[to..=from].rotate_right(1);
         }
         self.edit_generation.fetch_add(1, Ordering::AcqRel);
-        for (slot, value) in order.into_iter().enumerate() {
-            self.set_once(OrderSlot0 + slot, value, gui);
+        let pos = order.iter().position(|e| *e == 3).unwrap();
+        self.set_once(SPosition, pos as f64 / 3., gui);
+        for (slot, e) in order.into_iter().filter(|e| *e != 3).enumerate() {
+            self.set_once(OrderSlot0 + slot, e as f64 / 2., gui);
         }
         self.edit_generation.fetch_add(1, Ordering::Release);
     }
 
     pub fn command(&self, id: usize) {
         if id == NewPattern {
-            let engine = definition(Engine).unwrap().plain(self.value(Engine)) as usize;
+            let engine = selected_engine(&self.values());
             // Change the stored pattern so the session can immediately save the new seed,
             // including when the host has temporarily stopped processing audio.
             if engine == 0 || engine == 2 {
@@ -221,6 +274,10 @@ impl StarriedControls {
             self.commands
                 .fetch_or(1 << (id - ClearTail), Ordering::Release);
         }
+    }
+
+    pub fn clear_instance_commands(&self) {
+        self.commands.store(0, Ordering::Release);
     }
 
     pub fn load_preset(&self, values: Values, gui: &dyn GuiContext) -> bool {
@@ -502,11 +559,15 @@ impl StarriedAudio {
             .max(self.rack[INPUT_AMPLITUDE] * 0.999);
         if self.signal_clock & 63 == 0 {
             let scaled = |x: f32| ((x.max(0.) * 8000.).ln_1p() / 5.).clamp(0., 1.);
-            for index in 0..3 {
+            for index in 0..4 {
                 if let Some(t) = self.processor.telemetry(index) {
-                    let count = [16, 4, 8][index];
+                    let count = [16, 4, 8, 4][index];
                     let activity = t.activity[..count].iter().sum::<f32>() / count as f32;
-                    self.rack[ACTIVITY + index] = scaled(activity);
+                    self.rack[if index == 3 {
+                        ACTIVITY + 7
+                    } else {
+                        ACTIVITY + index
+                    }] = scaled(activity);
                     if index == 2 {
                         self.rack[ACTIVITY + 3] = scaled(t.energy.iter().sum::<f32>() / 6.);
                         self.rack[ACTIVITY + 4] = t.heat_in.max(0.) / (1. + t.heat_in.max(0.));
@@ -556,6 +617,9 @@ pub fn format_value(id: usize, v: f64) -> String {
         }
         .into();
     }
+    if id == SMode {
+        return ["Single", "Dual", "Ping-pong"][x as usize].into();
+    }
     if id == TMode {
         return ["Prism", "Orbit", "Fold", "Braid"][x as usize].into();
     }
@@ -583,6 +647,14 @@ pub fn parse_value(id: usize, s: &str) -> Option<f64> {
             .position(|x| s.eq_ignore_ascii_case(x))
         {
             return Some(p.normalized(i as f64));
+        }
+    }
+    if id == SMode {
+        if let Some(i) = ["Single", "Dual", "Ping-pong"]
+            .iter()
+            .position(|v| s.eq_ignore_ascii_case(v))
+        {
+            return Some(i as f64 / 2.);
         }
     }
     if id == TMode {
@@ -665,6 +737,49 @@ mod tests {
         assert!(!rack_target_supported(CSize));
         assert!(!rack_target_supported(TSize));
         assert!(!rack_target_supported(TMode));
+    }
+
+    #[test]
+    fn s_resonator_modulation_changes_audio_without_editing_saved_values() {
+        let make = || {
+            let c = Arc::new(StarriedControls::default());
+            unsafe {
+                for e in 0..3 {
+                    c.parameter(branch_id(e))
+                        .unwrap()
+                        .as_ptr()
+                        .set_normalized_value(0.);
+                }
+                c.parameter(SEnabled)
+                    .unwrap()
+                    .as_ptr()
+                    .set_normalized_value(1.);
+                c.parameter(SSelected)
+                    .unwrap()
+                    .as_ptr()
+                    .set_normalized_value(1.);
+            }
+            let a = StarriedAudio::new(c.clone(), Arc::default(), 48000.).unwrap();
+            (c, a)
+        };
+        let (c, mut a) = make();
+        let (_, mut b) = make();
+        let base = c.value(SOutput);
+        let mut offsets = Offsets::default();
+        offsets.add(SOutput as u32 + 1, -0.2);
+        let mut difference = 0.;
+        for i in 0..4096 {
+            let x = [(i as f32 * 0.05).sin() * 0.1, 0.];
+            let y = a.frame_with_modulation(x, &offsets);
+            let z = b.frame(x);
+            difference += (y[0] - z[0]).abs();
+        }
+        assert!(difference > 0.1);
+        assert_eq!(c.value(SOutput), base);
+        a.frame([0.; 2]);
+        assert_eq!(a.processor.parameter(SOutput), Some(base));
+        assert!(rack_target_supported(SLength1));
+        assert!(!rack_target_supported(SMode));
     }
 
     #[test]

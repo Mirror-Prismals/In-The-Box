@@ -104,6 +104,11 @@ impl Scene {
             }
         }
     }
+    fn soft_body(&mut self,c:V,r:f32,strain:f32,angle:f32,color:Color32){
+        if strain==0. {self.ball(c,r,color);return;}
+        let start=self.faces.len();self.ball([0.;3],r,color);
+        for (face,_) in &mut self.faces[start..] {for v in face {let x=v[0]*(1.-strain);let y=v[1]*(1.-0.35*strain);*v=add(c,[x*angle.cos()-y*angle.sin(),x*angle.sin()+y*angle.cos(),v[2]]);}}
+    }
     fn ring(&mut self, c: V, rx: f32, ry: f32, r: f32, color: Color32) {
         for i in 0..40 {
             for j in 0..6 {
@@ -313,10 +318,10 @@ fn scene(e: Engine, v: &View) -> Scene {
                 s.block([0., y, 0.12], [8.5, 0.12, 0.25], IVORY);
             }
             for a in &v.lines {
-                s.ball(
+                s.soft_body(
                     [(a[0] as f32 - 0.5) * 8., (0.5 - a[1] as f32) * 1.5, 0.12],
                     0.065,
-                    JADE,
+                    a[2] as f32, -(a[3] as f32), JADE,
                 );
             }
             for y in [-0.65, 0.65] {
@@ -324,6 +329,8 @@ fn scene(e: Engine, v: &View) -> Scene {
             }
         }
         Engine::Snow => {
+            let angle=v.b.first().copied().unwrap_or(17.).to_radians() as f32;
+            s.rod([-angle.cos()*1.12,angle.sin()*0.9,0.2],[angle.cos()*1.12,-angle.sin()*0.9,0.2],0.008,JADE);
             for l in &v.lines {
                 s.rod(
                     [l[0] as f32 * 1.05, l[1] as f32 * 0.85, 0.15],
@@ -632,6 +639,52 @@ fn scene(e: Engine, v: &View) -> Scene {
             let angle=sample(&v.a,462)*0.08;let ca=angle.cos();let sa=angle.sin();let mut previous=None;
             for i in 0..76 {let raw:V=std::array::from_fn(|k|(sample(&v.a,6+i*3+k)-center[k]+sample(&v.a,234+i*3+k)*gain)/extent);let rotated=[ca*raw[0]+sa*raw[2],raw[1]*0.48f32.cos()-(ca*raw[2]-sa*raw[0])*0.48f32.sin(),raw[1]*0.48f32.sin()+(ca*raw[2]-sa*raw[0])*0.48f32.cos()];let point=[-2.5+rotated[0]*1.45,rotated[1]*0.95,0.2+rotated[2]*0.4];let color=blend(JADE,LAVENDER,i as f32/75.);if let Some(old)=previous{s.rod(old,point,0.019,color);}s.ball(point,0.033,if i%8==0{IVORY}else{color});previous=Some(point);}
             for i in 1..v.scope.len() {let pt=|j:usize|[0.05+4.*j as f32/v.scope.len().max(1) as f32,0.3+v.scope[j].clamp(-1.,1.)*1.5,0.15];s.rod(pt(i-1),pt(i),0.009,LAVENDER);}
+        }
+        Engine::Quadrature => {
+            let theta=sample(&v.a,0);let gamma=sample(&v.a,1);let center=[-1.7,0.,0.25];
+            for i in 0..48 {let a=i as f32*TAU/48.;let b=(i+1)as f32*TAU/48.;s.rod(add(center,[a.cos()*1.7,a.sin(),0.]),add(center,[b.cos()*1.7,b.sin(),0.]),0.028,COPPER);}
+            s.block([-1.7,0.,0.02],[0.46,0.46,0.25],IVORY);
+            for(angle,color,length)in [(0.,LAVENDER,1.),(gamma,JADE,1.),(theta,GOLD,0.85),(theta+TAU/4.,IVORY,0.7)] {
+                let end=add(center,[angle.cos()*1.7*length,angle.sin()*length,0.12]);
+                s.rod(add(center,[0.,0.,0.12]),end,0.036,color);s.ball(end,0.08,color);
+            }
+            for i in 1..v.b.len(){let point=|j:usize|[0.5+3.3*j as f32/v.b.len().max(1)as f32,0.45+v.b[j].clamp(-1.,1.)as f32*0.5,0.2];s.rod(point(i-1),point(i),0.009,LAVENDER);}
+            for i in 1..v.scope.len(){let point=|j:usize|[0.5+3.3*j as f32/v.scope.len().max(1)as f32,-0.5+v.scope[j].clamp(-1.,1.)*0.5,0.2];s.rod(point(i-1),point(i),0.009,JADE);}
+        }
+        Engine::Pneuma => {
+            for (side,values) in [&v.a,&v.b].iter().enumerate(){
+                let y=if side==0{-0.7}else{0.7};let color=if side==0{JADE}else{LAVENDER};
+                let speed=sample(values,0).max(0.);let displacement=sample(values,4).clamp(-2.,2.);
+                s.block([-3.,y,0.1],[0.35,0.65,0.4],IVORY);
+                s.rod([-2.7,y,0.15],[1.7,y+displacement*0.2,0.15],0.03+speed.min(40.)*0.001,color);
+                s.block([1.9,y,0.2],[0.08,0.55,0.4],color);
+                s.ball([2.7,y,0.2],0.08+sample(values,2).abs().min(50.)*0.003,color);
+            }
+        }
+        Engine::Moonshine => {for side in 0..2 {let values=if side==0 {&v.a}else{&v.b};for (h,&amp) in values.iter().take(48).enumerate(){let height=(amp.max(0.).sqrt() as f32*1.7).min(2.);s.block([-4.+h as f32*0.17,-0.5+side as f32*0.65,height/2.],[0.12,0.3,height.max(0.005)],if side==0 {LAVENDER}else{JADE});}}}
+        Engine::Elasticized => {
+            let shape=sample(&v.b,7)as usize;let movement=(sample(&v.b,4)*80.).clamp(-0.12,0.12);let radius=if shape==1{0.14}else if shape==3{0.09}else{0.045};s.rod([-3.7,-0.35+movement,0.1],[3.7,-0.35+movement,0.1],radius,IVORY);if shape==0||shape==2{for offset in [-0.12,0.12]{s.rod([-3.7,-0.35+offset+movement,0.1],[3.7,-0.35+offset+movement,0.1],0.024,IVORY);}}
+            let compression=sample(&v.b,8).clamp(-0.05,0.55);let contact=sample(&v.b,9).clamp(0.,1.);for side in 0..2{let x=if side==0{-0.9}else{0.9};let extension=(sample(&v.a,side*7)*100.).clamp(-0.45,0.45);let stuck=sample(&v.a,side*7+5)>0.5;let had=sample(&v.a,side*7+6)>0.5;let y=0.35+(1.-contact)*0.4-compression*0.25;let color=if !had{Color32::from_rgb(82,91,75)}else if stuck{JADE}else{COPPER};s.block([x+extension,y,0.15],[0.65,0.6-compression*0.3,0.4],color);s.rod([x-0.3,0.95,0.18],[x+extension-0.3,y+0.25,0.18],0.02,LAVENDER);s.rod([x+0.3,0.95,0.18],[x+extension+0.3,y+0.25,0.18],0.02,LAVENDER);}
+        }
+        Engine::Glasswork => {
+            for (index,line) in v.lines.iter().enumerate(){let damage=if index<v.a.len(){sample(&v.a,index)}else{sample(&v.b,index-v.a.len())}.clamp(0.,1.);let a=[-4.15+line[0]as f32*8.3,-0.85+line[1]as f32*1.7,0.1];let b=[-4.15+line[2]as f32*8.3,-0.85+line[3]as f32*1.7,0.1];if damage>0.2{let mid=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5,0.13];let perp=[-(b[1]-a[1])*0.34,(b[0]-a[0])*0.34,0.];s.rod(add(mid,perp),[mid[0]-perp[0],mid[1]-perp[1],mid[2]],0.009+0.014*damage,blend(JADE,COPPER,damage));}else{s.rod(a,b,0.007,Color32::from_rgb(95,126,145));}}
+            for side in 0..2{let x=-4.15+side as f32*4.565;for y in [-0.92,0.92]{s.rod([x,y,0.],[x+3.735,y,0.],0.02,IVORY);}for xx in [x,x+3.735]{s.rod([xx,-0.92,0.],[xx,0.92,0.],0.02,IVORY);}}
+            // Empty snapshots still identify the two plate windows.
+            if v.lines.is_empty(){let d=sample(&v.a,0);s.ball([0.,0.,0.2],0.025+d*0.08,GOLD);}
+        }
+        Engine::Soda => {
+            s.rod([-3.8,0.,-0.1],[-0.25,0.,-0.1],0.025,JADE);s.rod([0.25,0.,-0.1],[3.8,0.,-0.1],0.025,LAVENDER);
+            for i in 0..8 {let group=sample(&v.a,i*6) as usize;let radius=sample(&v.a,i*6+1);let active=sample(&v.a,i*6+2)>0.5;let vapor=sample(&v.a,i*6+3)>0.5;let fade=sample(&v.a,i*6+4);if !active&&fade<0.01{continue;}let slot=i%4;let x=if group==0{-2.3}else{2.3}+(slot%2) as f32*0.85-0.425;let y=if slot<2{-0.55}else{0.55};let color=blend(Color32::from_rgb(50,42,62),if vapor{COPPER}else{JADE},fade.clamp(0.,1.));s.ball([x,y,0.2],(radius*0.026).clamp(0.035,0.54),color);}
+            let phase=sample(&v.b,0)*TAU;let width=sample(&v.b,7).clamp(0.,1.);s.rod([-0.25,0.,0.1],[0.25,0.,0.1],0.015+width*0.025,GOLD);s.ball([0.,phase.sin()*0.3,0.25],0.06,GOLD);
+        }
+        Engine::Katana => {
+            let phase=sample(&v.a,0)*TAU;let motion=sample(&v.a,2)+sample(&v.a,3)*phase.cos();
+            for side in 0..2 {let sign=if side==0{1.}else{-1.};let y=sign*(0.25-motion.clamp(-1.,1.)*0.2);let shape=sample(&v.a,4+side) as usize;let color=if side==0{IVORY}else{COPPER};
+                let a=[-3.2,y-sign*0.75,0.1];let b=[3.2,y+sign*0.75,0.25];
+                s.rod(a,b,if shape==1{0.13}else if shape==3{0.08}else{0.055},color);
+                if shape==0{for offset in [-0.12,0.12]{s.rod(add(a,[0.,offset,0.]),b,0.028,color);}s.rod(add(a,[0.5,-0.4,0.]),add(a,[0.5,0.4,0.]),0.07,GOLD);}
+            }
+            let pressure=(sample(&v.a,1).max(0.)/4000.).sqrt().min(0.25);s.ball([0.,0.,0.3],0.03+pressure,GOLD);
         }
         Engine::Memory => {}
     }

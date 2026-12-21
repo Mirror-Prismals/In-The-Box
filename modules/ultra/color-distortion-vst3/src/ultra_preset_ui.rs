@@ -25,6 +25,7 @@ pub(crate) struct Browser {
     status: Option<(String, bool)>,
     save: Option<SaveDraft>,
     confirm_delete: bool,
+    has_audio_input: bool,
 }
 
 fn preset_button(ui: &mut Ui, controls: &UltraControls) -> bool {
@@ -42,7 +43,7 @@ fn preset_button(ui: &mut Ui, controls: &UltraControls) -> bool {
         [368.0, 25.0],
         egui::Button::new(RichText::new(format!("PRESETS   /   {label}")).color(BRASS)).truncate(),
     )
-    .on_hover_text("Browse and save complete Ultra patches")
+    .on_hover_text("Browse and save complete Color Distortion Original patches")
     .clicked()
 }
 
@@ -58,11 +59,13 @@ impl Default for Browser {
             status: None,
             save: None,
             confirm_delete: false,
+            has_audio_input: true,
         }
     }
 }
 
 struct SaveDraft {
+    usage: String,
     name: String,
     category: String,
     description: String,
@@ -117,6 +120,7 @@ impl Browser {
         gui: Option<&dyn GuiContext>,
         id: Id,
     ) {
+        self.has_audio_input=!controls.instrument_variant;
         if !self.open {
             return;
         }
@@ -260,7 +264,7 @@ impl Browser {
                 }) {
                     shown += 1;
                     let current = self.preset.as_deref() == Some(&patch.name);
-                    let response = row(ui, current, &patch.name, &voice_label(patch));
+                    let response = ui.add_enabled_ui(self.available(patch),|ui|row(ui,current,&patch.name,&format!("{} · {}",voice_label(patch),usage_label(&patch.usage)))).inner;
                     if response.clicked() {
                         self.select_patch(Some(patch.name.clone()));
                     }
@@ -288,7 +292,10 @@ impl Browser {
         self.confirm_delete = false;
     }
 
+    fn available(&self,patch:&Preset)->bool{self.has_audio_input||patch.usage!="AudioInput"}
+
     fn load(&mut self, patch: &Preset, gui: Option<&dyn GuiContext>) {
+        if !self.available(patch){return;}
         if let Some(gui) = gui {
             patch.apply(gui);
             self.status = None;
@@ -327,7 +334,7 @@ impl Browser {
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
-                    patch.is_some() && gui.is_some(),
+                    patch.is_some_and(|p|self.available(p)) && gui.is_some(),
                     egui::Button::new("Load patch"),
                 )
                 .clicked()
@@ -352,6 +359,7 @@ impl Browser {
                     .clicked()
                 {
                     self.save = Some(SaveDraft {
+                        usage: "Unspecified".into(),
                         name: String::new(),
                         category: self.category.clone().unwrap_or_else(|| "Utility".into()),
                         description: String::new(),
@@ -401,6 +409,7 @@ impl Browser {
                     }
                 });
         });
+        egui::ComboBox::from_id_salt("save_usage").selected_text(usage_label(&draft.usage)).show_ui(ui,|ui|{for usage in ["Unspecified","Either","AudioInput","MidiNotes"]{ui.selectable_value(&mut draft.usage,usage.into(),usage_label(usage));}});
         ui.horizontal(|ui| {
             ui.label("Description");
             ui.add(
@@ -415,7 +424,7 @@ impl Browser {
                 )
                 .clicked()
             {
-                match library.save_user(gui, &draft.name, &draft.category, &draft.description) {
+                match library.save_user_with_usage(gui, &draft.name, &draft.category, &draft.description,&draft.usage) {
                     Ok(()) => {
                         let name = draft.name.trim().to_owned();
                         *controls
@@ -524,3 +533,5 @@ fn style(ui: &mut Ui) {
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(64, 49, 31);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(91, 62, 31);
 }
+
+fn usage_label(usage:&str)->&'static str{match usage{"AudioInput"=>"External audio required","MidiNotes"=>"MIDI notes required","Either"=>"Audio or MIDI",_=>"Usage unspecified"}}

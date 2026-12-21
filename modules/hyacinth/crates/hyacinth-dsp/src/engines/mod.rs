@@ -17,6 +17,14 @@ mod learning;
 mod loom;
 mod percolation;
 mod ubiquitin;
+mod moonshine;
+mod katana;
+mod soda;
+mod glasswork;
+mod elasticized;
+mod pneuma;
+mod quadrature;
+mod quadrature_compressor;
 mod omni;
 mod piano;
 mod prism;
@@ -27,6 +35,7 @@ mod table_bank;
 use crate::Renderer;
 pub use specs::{Engine, Spec, SPECS};
 pub const ENGINE_COUNT: usize = SPECS.len();
+pub const QUADRATURE_CONVERTER_LATENCY:usize=quadrature::RATE_TAPS;
 pub const PARAMS: usize = 24;
 pub fn ubiquitin_preview(patch:Patch)->View{let mut e=ubiquitin::Instrument::new(48000.);e.configure(patch);e.view()}
 /// The same initial fixed forest used by the original idle preview.
@@ -44,7 +53,7 @@ impl Patch {
         }
         Self {
             values,
-            seed: if engine==Engine::Percolation {[9,0,0,0]} else {[0xc1a17e26, 0x839105ac, 0x195327ae, 0x89abcdef]},
+            seed: if engine==Engine::Elasticized {[4207,0,0,0]} else if engine==Engine::Glasswork {[2607,2608,0,0]} else if engine==Engine::Soda {[7281,0,0,0]} else if engine==Engine::Pneuma {[7,0,0,0]} else if engine==Engine::Percolation {[9,0,0,0]} else {[0xc1a17e26, 0x839105ac, 0x195327ae, 0x89abcdef]},
         }
     }
 }
@@ -87,6 +96,7 @@ impl Default for View {
 }
 pub struct Rack {
     midi: midi_gate::MidiGate,
+    lock_note: u8,
     poly: Option<Box<polyphony::Bank>>,
     voice_amp: Option<amp_envelope::VoiceAmpConfig>,
     manual_patches: [Patch;ENGINE_COUNT],
@@ -113,14 +123,30 @@ pub struct Rack {
     loom: Option<Box<loom::Instrument>>,
     percolation: Option<Box<percolation::Instrument>>,
     ubiquitin: Option<Box<ubiquitin::Instrument>>,
+    moonshine: Option<Box<moonshine::Instrument>>,
+    katana: Option<Box<katana::Instrument>>,
+    soda: Option<Box<soda::Instrument>>,
+    glasswork: Option<Box<glasswork::Instrument>>,
+    elasticized: Option<Box<elasticized::Instrument>>,
+    pneuma: Option<Box<pneuma::Instrument>>,
+    quadrature: Option<Box<quadrature::Instrument>>,
     pub fault: bool,
     scope: Vec<f32>,
     scope_pos: usize,
 }
+/// A copy of the learned oscillator and its wavetable for offline knob auditions.
+pub struct LearningSnapshot(Box<learning::Instrument>);
 impl Rack {
+    pub fn learning_snapshot(&self) -> Option<LearningSnapshot> {
+        self.learning.clone().map(LearningSnapshot)
+    }
+    pub fn restore_learning_snapshot(&mut self, snapshot: &LearningSnapshot) {
+        self.learning = Some(snapshot.0.clone());
+    }
     pub fn new(sr: f64) -> Self {
         Self {
             midi: Default::default(),
+            lock_note:60,
             poly: None,
             voice_amp: None,
             manual_patches: std::array::from_fn(|i|Patch::new(Engine::from_index(i))),
@@ -148,6 +174,13 @@ impl Rack {
             loom: None,
             percolation: None,
             ubiquitin: None,
+            moonshine: None,
+            katana: None,
+            soda: None,
+            glasswork: None,
+            elasticized: None,
+            pneuma: None,
+            quadrature: None,
             scope: vec![0.; 256],
             scope_pos: 0,
         }
@@ -194,6 +227,14 @@ impl Rack {
     fn percolation(&mut self)->&mut percolation::Instrument {
         self.percolation.get_or_insert_with(||Box::new(percolation::Instrument::new(self.sr)))
     }
+    fn quadrature(&mut self)->&mut quadrature::Instrument{self.quadrature.get_or_insert_with(||Box::new(quadrature::Instrument::new(self.sr)))}
+    pub fn set_audio_input(&mut self,input:[f32;2]){if self.engine==Engine::Quadrature{self.quadrature().input=input.map(f64::from);}}
+    fn pneuma(&mut self)->&mut pneuma::Instrument{self.pneuma.get_or_insert_with(||Box::new(pneuma::Instrument::new(self.sr)))}
+    fn elasticized(&mut self)->&mut elasticized::Instrument{self.elasticized.get_or_insert_with(||Box::new(elasticized::Instrument::new(self.sr)))}
+    fn glasswork(&mut self)->&mut glasswork::Instrument{self.glasswork.get_or_insert_with(||Box::new(glasswork::Instrument::new(self.sr)))}
+    fn soda(&mut self)->&mut soda::Instrument{self.soda.get_or_insert_with(||Box::new(soda::Instrument::new(self.sr)))}
+    fn katana(&mut self)->&mut katana::Instrument{self.katana.get_or_insert_with(||Box::new(katana::Instrument::new(self.sr)))}
+    fn moonshine(&mut self)->&mut moonshine::Instrument{self.moonshine.get_or_insert_with(||Box::new(moonshine::Instrument::new(self.sr)))}
     fn ubiquitin(&mut self)->&mut ubiquitin::Instrument{self.ubiquitin.get_or_insert_with(||Box::new(ubiquitin::Instrument::new(self.sr)))}
     fn release_midi_notes(&mut self){
         let selected=self.engine;let counts=self.midi.counts();
@@ -202,8 +243,16 @@ impl Rack {
     }
     pub fn set_midi_mode(&mut self,on:bool) {if self.midi.enabled!=on{if let Some(b)=&mut self.poly{b.clear();}self.release_midi_notes();self.midi.set_enabled(on);}}
 
+    pub fn set_rate_lock(&mut self, on:bool, note:u8) {
+        if self.midi.locked!=on || (on && self.lock_note!=note) {
+            self.release_midi_notes();
+            if on {if let Some((i,_,nominal))=self.played_graph_pitch().map(|(i,live)|(i,live,self.manual_patches[self.engine as usize].values[i])){self.detach_graph_pitch(i,nominal,nominal);}}
+            if let Some(bank)=&mut self.poly {bank.clear();}
+        }
+        self.midi.locked=on;self.lock_note=note.min(127);
+    }
     pub fn voice_limit(&self)->usize {self.poly.as_ref().map_or(0,|b|b.limit())}
-    pub fn polyphonic(&self)->bool {self.poly.is_some() && self.midi.enabled && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin)}
+    pub fn polyphonic(&self)->bool {self.poly.is_some() && self.midi.enabled && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature)}
     pub fn set_voice_limit(&mut self, limit: usize) {
         if limit==0 { self.poly=None; }
         else if let Some(bank)=self.poly.as_mut() { bank.set_limit(limit); }
@@ -256,6 +305,12 @@ impl Rack {
         self.manual_patches[e as usize]=p;
         let midi_hz=self.midi.pitch_hz(e);
         match e {
+            Engine::Pneuma=>self.pneuma().set_midi_pitch(midi_hz),
+            Engine::Moonshine=>self.moonshine().set_midi_pitch(midi_hz),
+            Engine::Katana=>self.katana().set_midi_pitch(midi_hz),
+            Engine::Soda=>self.soda().set_midi_pitch(midi_hz),
+            Engine::Glasswork=>self.glasswork().set_midi_pitch(midi_hz),
+            Engine::Elasticized=>self.elasticized().set_midi_pitch(midi_hz),
             Engine::Airtrace=>self.air().set_midi_pitch(midi_hz),
             Engine::Learning=>self.learning.get_or_insert_with(||Box::new(learning::Instrument::new(self.sr))).set_midi_pitch(midi_hz),
             Engine::Tube | Engine::Excitable | Engine::Soliton => {
@@ -280,9 +335,17 @@ impl Rack {
         self.running = running;
         if e==Engine::Percolation {let limit=self.voice_limit();self.percolation().set_limit(limit);}
         if e==Engine::Ubiquitin {let limit=self.voice_limit();self.ubiquitin().set_limit(limit);}
+        if e==Engine::Quadrature {let limit=self.voice_limit();self.quadrature().set_limit(limit);}
         if changed || e as usize >= Engine::Omni as usize {
             match e {
-                Engine::Ubiquitin => self.ubiquitin().configure(p),
+                Engine::Pneuma => self.pneuma().configure(p),
+                Engine::Quadrature => self.quadrature().configure(p),
+                Engine::Moonshine => self.moonshine().configure(p),
+            Engine::Katana => self.katana().configure(p),
+            Engine::Soda => self.soda().configure(p),
+            Engine::Glasswork => self.glasswork().configure(p),
+            Engine::Elasticized => self.elasticized().configure(p),
+            Engine::Ubiquitin => self.ubiquitin().configure(p),
                 Engine::Percolation => self.percolation().configure(p),
                 Engine::Omni => self.omni().configure(p),
                 Engine::Piano => self
@@ -326,7 +389,7 @@ impl Rack {
         self.kick().set_rhythm(pattern);
     }
     pub fn action(&mut self, a: Action) {
-        if self.midi.enabled && self.poly.is_some() && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin) {
+        if self.midi.enabled && self.poly.is_some() && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {
             // Learning belongs to the oscillator. MIDI voices have independent
             // pitches but share its trajectory, even after the last release.
             if self.engine == Engine::Learning
@@ -336,7 +399,7 @@ impl Rack {
                 let patch = self.patches[Engine::Learning as usize];
                 self.learning
                     .get_or_insert_with(|| Box::new(learning::Instrument::new(self.sr)))
-                    .action(a, patch);
+                    .action(if self.midi.locked && matches!(a,Action::Note(_,true,_)){Action::Trigger(1.)}else{a}, patch);
             }
             self.fault=false;let mut bank=self.poly.take().unwrap();bank.action(self,a);self.poly=Some(bank);return;
         }
@@ -347,11 +410,17 @@ impl Rack {
             self.material.clear_filters();
             if let Some(engine)=self.percolation.as_mut(){engine.action(Action::TransportReset);}
             if let Some(engine)=self.ubiquitin.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.moonshine.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.katana.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.soda.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.glasswork.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.elasticized.as_mut(){engine.action(Action::TransportReset);}
+            if let Some(engine)=self.quadrature.as_mut(){engine.action(Action::TransportReset);}
             return;
         }
         if let Action::MidiPedal(on)=a {
             self.midi.pedal(self.engine,on);
-            if self.engine==Engine::Piano{self.action(Action::Hold(on));}
+            if self.engine==Engine::Piano||self.engine==Engine::Quadrature{self.action(Action::Hold(on));}
             return;
         }
         let mut a=a;
@@ -371,6 +440,14 @@ impl Rack {
                 _=>{}
             }
         }
+        if self.midi.enabled && self.midi.locked {
+            if matches!(a,Action::Note(_,false,_)|Action::Hold(false))&&self.midi.held(self.engine){return;}
+            if let Action::Note(_,on,velocity)=a {
+                a=if matches!(self.engine,Engine::Snow|Engine::Chain|Engine::Omni|Engine::Piano|Engine::Contact|Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {
+                    Action::Note(if self.engine==Engine::Percolation{48}else{self.lock_note},on,velocity)
+                } else if on {Action::Trigger(1.)} else {Action::Note(self.lock_note,false,0.)};
+            }
+        }
         match self.engine {
             Engine::Memory => match a {
                 Action::Reset => self.material.reset(),
@@ -381,6 +458,13 @@ impl Rack {
             Engine::Tube | Engine::Excitable | Engine::Soliton => {
                 self.field(self.engine).action(a, p)
             }
+            Engine::Pneuma => self.pneuma().action(a),
+            Engine::Quadrature => self.quadrature().action(a),
+            Engine::Moonshine => self.moonshine().action(a),
+            Engine::Katana => self.katana().action(a),
+            Engine::Soda => self.soda().action(a),
+            Engine::Glasswork => self.glasswork().action(a),
+            Engine::Elasticized => self.elasticized().action(a),
             Engine::Ubiquitin => self.ubiquitin().action(a),
             Engine::Percolation => self.percolation().action(a),
             Engine::Omni => self.omni().action(a, p),
@@ -502,14 +586,15 @@ impl Rack {
             for x in out {self.scope[self.scope_pos]=x[0];self.scope_pos=(self.scope_pos+1)%256;}
             return;
         }
-        if self.midi.enabled && self.poly.is_some() && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin) {
+        if self.midi.enabled && self.poly.is_some() && !matches!(self.engine,Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {
             let mut bank=self.poly.take().unwrap();bank.render(self,out);self.poly=Some(bank);return;
         }
         let p = self.patches[self.engine as usize];
         if let Some(rate)=self.midi.material_rate(){self.material.p.rate=rate;self.material.p.running=true;}
         for dst in out {
-            let gate=if self.engine==Engine::Percolation {1.} else {self.midi.gain(self.engine,self.sr)};
+            let gate=if matches!(self.engine,Engine::Percolation|Engine::Quadrature) {1.} else {self.midi.gain(self.engine,self.sr)};
             if gate == 0. && !self.midi.voice_amp_active(self.engine) {
+                if self.running&&self.engine==Engine::Snow {self.snow().advance_motor(1);}
                 if self.running && self.engine == Engine::Learning {
                     if let Some(model) = &mut self.learning {
                         model.tick_model();
@@ -527,7 +612,14 @@ impl Rack {
                     Engine::Tube | Engine::Excitable | Engine::Soliton => {
                         self.field(self.engine).sample(p)
                     }
-                    Engine::Ubiquitin => [0.;2],
+                    Engine::Pneuma => self.pneuma().sample(),
+                    Engine::Quadrature => self.quadrature().sample(),
+                    Engine::Moonshine => self.moonshine().sample(),
+            Engine::Katana => self.katana().sample(),
+            Engine::Soda => self.soda().sample(),
+            Engine::Glasswork => self.glasswork().sample(),
+            Engine::Elasticized => self.elasticized().sample(),
+            Engine::Ubiquitin => [0.;2],
                     Engine::Percolation => self.percolation().sample(),
                     Engine::Omni => self.omni().sample(p),
                     Engine::Piano => self
@@ -578,11 +670,18 @@ impl Rack {
         }
     }
     pub fn view(&mut self) -> View {
-        if self.midi.enabled && !matches!(self.engine,Engine::Learning|Engine::Percolation|Engine::Ubiquitin) {if let Some(rack)=self.poly.as_mut().and_then(|b|b.latest(self.engine)){let mut v=rack.view();v.scope=self.scope.clone();return v;}}
+        if self.midi.enabled && !matches!(self.engine,Engine::Learning|Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {if let Some(rack)=self.poly.as_mut().and_then(|b|b.latest(self.engine)){let mut v=rack.view();v.scope=self.scope.clone();return v;}}
 
         let mut v = match self.engine {
             Engine::Memory => View::default(),
             Engine::Tube | Engine::Excitable | Engine::Soliton => self.field(self.engine).view(),
+            Engine::Pneuma => self.pneuma().view(),
+            Engine::Quadrature => self.quadrature().view(),
+            Engine::Moonshine => self.moonshine().view(),
+            Engine::Katana => self.katana().view(),
+            Engine::Soda => self.soda().view(),
+            Engine::Glasswork => self.glasswork().view(),
+            Engine::Elasticized => self.elasticized().view(),
             Engine::Ubiquitin => self.ubiquitin().view(),
             Engine::Percolation => self.percolation().view(),
             Engine::Omni => self.omni().view(),
@@ -620,7 +719,7 @@ impl Rack {
             Engine::Chain => self.chain().view(),
             Engine::Airtrace => self.air().view(),
             Engine::Egress => self.egress().view(),
-            Engine::Snow => self.snow().view(),
+            Engine::Snow => self.poly.as_mut().and_then(|b|b.latest_snow()).unwrap_or_else(||self.snow().view()),
         };
         if self.engine!=Engine::Ubiquitin {v.scope = (0..256)
             .map(|i| self.scope[(self.scope_pos + i) % 256])
@@ -962,7 +1061,7 @@ mod midi_trigger_tests {
    for _ in 0..120 {rack.render(&mut block);for x in block.iter().flatten(){assert!(x.is_finite(),"finite {}",engine.name());energy+=f64::from(*x).powi(2);}}
    assert!(energy>1e-10,"no MIDI audio from {}",engine.name());
    rack.action(Action::Note(60,false,0.));for _ in 0..4{rack.render(&mut block);}
-   if matches!(engine,Engine::Percolation|Engine::Ubiquitin) {for _ in 0..150 {rack.render(&mut block);}assert!(block.iter().flatten().all(|x|x.abs()<1e-8));}else{assert!(block.iter().flatten().all(|x|*x==0.),"release {}",engine.name());}
+   if matches!(engine,Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {for _ in 0..150 {rack.render(&mut block);}assert!(block.iter().flatten().all(|x|x.abs()<1e-8));}else{assert!(block.iter().flatten().all(|x|*x==0.),"release {}",engine.name());}
   }
  }
 }

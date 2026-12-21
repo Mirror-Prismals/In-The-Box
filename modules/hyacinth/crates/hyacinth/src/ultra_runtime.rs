@@ -36,6 +36,7 @@ pub struct EmbeddedHyacinthUltra {
     engines: [EmbeddedHyacinth; LANES],
     playing: [bool; LANES],
     phases: [PhaseDelay; LANES],
+    input_alignment: [InputAlignment; LANES],
     feedback: [f32; LANES],
     settings: MixSettings,
     modulation: Modulation,
@@ -45,6 +46,9 @@ pub struct EmbeddedHyacinthUltra {
     delayed_modulation: Box<[ModulationFrame]>,
     modulation_index: usize,
     filters: [StereoFilter; 2],
+    prediction: surprise_dsp::Rack,
+    prediction_active: bool,
+    prediction_selected: [bool;2],
     sample_rate: f32,
     tempo: f32,
     latency: u32,
@@ -78,18 +82,23 @@ impl EmbeddedHyacinthUltra {
         let phases = std::array::from_fn(|_| PhaseDelay::new(sample_rate));
         let latency = engines[0].latency_samples() + phases[0].centre as u32;
         let coefficient = |seconds: f32| (-1.0 / (sample_rate * seconds)).exp();
+        let prediction=surprise_dsp::Rack::with_maximum_block(sample_rate as f64,offline,max_buffer_size as usize,std::array::from_fn(|i|controls.filters[i].surprise.meter.clone()));
         Some(Self {
+            prediction,
+            prediction_active: false,
+            prediction_selected: [false;2],
             settings: MixSettings::read(&controls),
             modulation_config: ModulationConfig::from_controls(&controls),
             controls,
             engines,
             playing: [false; LANES],
             phases,
+            input_alignment: std::array::from_fn(|_|InputAlignment::default()),
             feedback: [0.0; LANES],
             modulation: Modulation::new(sample_rate),
             engine_modulation_masks: [0; LANES],
             engine_modulation_wait: 0,
-            delayed_modulation: vec![ModulationFrame::default(); latency as usize]
+            delayed_modulation: vec![ModulationFrame::default(); latency as usize+2048]
                 .into_boxed_slice(),
             modulation_index: 0,
             filters: std::array::from_fn(|_| StereoFilter::new(sample_rate)),
@@ -105,17 +114,26 @@ impl EmbeddedHyacinthUltra {
     }
 
     pub fn latency_samples(&self) -> u32 {
-        self.latency
+        self.latency+self.quadrature_delay() as u32+self.prediction_latency() as u32
     }
+    fn prediction_latency(&self)->usize{self.prediction.latency_samples_with_windows(self.controls.filters.each_ref().map(|f|f.spectral_kind()),self.controls.filters.each_ref().map(|f|f.spectral_window()),self.controls.filter_order.value()as u8)}
+    pub fn reset_filter_learning(&mut self){self.prediction.clear();}
+    fn quadrature_delay(&self)->usize{(0..LANES).filter(|&i|self.controls.oscillators[i].enabled.value()).map(|i|self.lane_intrinsic_delay(i)).max().unwrap_or(0)}
+    fn lane_intrinsic_delay(&self,i:usize)->usize{let c=self.controls.engine(i);if c.engine.value()as usize==Engine::Quadrature as usize{((self.sample_rate*0.006)as usize).min(1023)+hyacinth_dsp::engines::QUADRATURE_CONVERTER_LATENCY}else{0}}
+
+
+    pub fn fresh(&mut self) {self.reset();for engine in &mut self.engines {engine.queue_fresh();}}
 
     pub fn reset(&mut self) {
         for (engine, phase) in self.engines.iter_mut().zip(&mut self.phases) {
             engine.reset();
             phase.reset();
         }
+        self.prediction.clear();
         for filter in &mut self.filters {
             filter.reset();
         }
+        for delay in &mut self.input_alignment{*delay=InputAlignment::default();}
         self.feedback = [0.0; LANES];
         self.modulation.reset();
         self.engine_modulation_wait = 0;
@@ -173,7 +191,9 @@ impl EmbeddedHyacinthUltra {
     }
 
     /// Cross-module offsets are transient and never alter stored parameters.
-    pub fn frame_with_modulation(&mut self, offsets: &Offsets) -> Stereo {
+    pub fn uses_audio_input(&self)->bool{!self.settings.bypass && (0..LANES).any(|i|self.playing[i] && self.controls.engine(i).engine.value() as usize==Engine::Quadrature as usize && self.controls.engine(i).engines.quadrature.audio_input.value()>=0.5)}
+    pub fn frame_with_modulation(&mut self, offsets: &Offsets) -> Stereo {self.frame_with_input([0.;2],offsets)}
+    pub fn frame_with_input(&mut self,input:Stereo, offsets: &Offsets) -> Stereo {
         let rates = std::array::from_fn(|index| {
             if self.settings.bypass {
                 0.0
@@ -187,11 +207,12 @@ impl EmbeddedHyacinthUltra {
         // Engine controls belong on the source clock. Mixer gain, pan and
         // filters act on the already delayed audio below.
         self.modulate_engines(&modulation.sources, offsets);
-        let mut applied = std::mem::replace(
-            &mut self.delayed_modulation[self.modulation_index],
-            modulation,
-        );
-        self.modulation_index = (self.modulation_index + 1) % self.delayed_modulation.len();
+        let extra=self.quadrature_delay();
+        let delay=self.latency as usize+extra;
+        let read=(self.modulation_index+self.delayed_modulation.len()-delay)%self.delayed_modulation.len();
+        let mut applied=self.delayed_modulation[read];
+        self.delayed_modulation[self.modulation_index]=modulation;
+        self.modulation_index=(self.modulation_index+1)%self.delayed_modulation.len();
 
         if self.settings.bypass {
             applied = ModulationFrame::default();
@@ -206,7 +227,9 @@ impl EmbeddedHyacinthUltra {
         self.rack_signals.fill(0.0);
         // Public modulator taps use the same delayed frame that shapes the
         // audio below. Exporting the source-clock frame would lead the sound.
-        self.rack_signals[..8].copy_from_slice(&applied.sources);
+        self.rack_signals[..8].copy_from_slice(&applied.sources[..8]);
+        self.rack_signals[mirror_rack_modulation::MACRO..mirror_rack_modulation::MACRO+4].copy_from_slice(&applied.sources[8..12]);
+        self.rack_signals[mirror_rack_modulation::SEQ..mirror_rack_modulation::SEQ+2].copy_from_slice(&applied.sources[12..14]);
         let mut phase_displacement: [f32; LANES] = std::array::from_fn(|lane| {
             if self.settings.bypass {
                 0.0
@@ -237,7 +260,11 @@ impl EmbeddedHyacinthUltra {
                 continue;
             }
             let lane = self.settings.lanes[index];
-            let raw = engine.frame();
+            let raw = engine.frame_with_input(input);
+            let c=self.controls.engine(index);
+            let intrinsic=if c.engine.value()as usize==Engine::Quadrature as usize{((self.sample_rate*0.006)as usize).min(1023)+hyacinth_dsp::engines::QUADRATURE_CONVERTER_LATENCY}else{0};
+            let own_delay=extra.saturating_sub(intrinsic);
+            let raw=self.input_alignment[index].frame(raw,own_delay);
             let phased = self.phases[index].frame(raw, phase_displacement[index]);
             self.rack_signals[OSC_AUDIO + index] = finite((phased[0] + phased[1]) * 0.5);
             // Engine output levels leave mixer headroom. Map a quarter-scale
@@ -249,13 +276,17 @@ impl EmbeddedHyacinthUltra {
             ) * ring_gain[index];
             let pan = (lane.pan + applied.offsets[index * 2 + 2]).clamp(-1.0, 1.0);
             let stereo_gain = [1.0 - pan.max(0.0), 1.0 + pan.min(0.0)];
-            let route = if self.settings.bypass { 0 } else { lane.route };
+            let route = if self.settings.bypass && !self.settings.filters.iter().any(|f|f.surprise) { 0 } else { lane.route };
             for channel in 0..2 {
                 mix[route][channel] += phased[channel] * level * stereo_gain[channel];
             }
         }
 
-        let [dry, a, b] = mix;
+        let [dry,a,b]=mix;
+        let selected=self.settings.filters.map(|f|f.surprise);
+        for i in 0..2 {if selected[i]!=self.prediction_selected[i]{self.filters[i].reset();}}self.prediction_selected=selected;
+        let active=selected.iter().any(|s|*s);if active!=self.prediction_active{self.prediction.clear();self.prediction_active=active;}
+        let combined=if active{let settings=std::array::from_fn(|i|{let f=self.settings.filters[i];let start=crate::ultra_controls::SPECTRAL_TARGET_START+i*36;let mut p=self.controls.filters[i].prediction_modulated(&applied.offsets[start..start+36]);if !f.enabled||self.settings.bypass{p.bypass();}p});let filters=&mut self.filters;let fs=self.sample_rate;let bypass=self.settings.bypass;let cfg=self.settings.filters;self.prediction.frame([dry,a,b],[0,1,2],self.settings.filter_order as u8,selected,settings,|i,x|{let c=cfg[i];if !c.enabled||bypass{return x;}let cutoff=(c.cutoff*(applied.offsets[FILTER_TARGET_START+i*2].clamp(-1.,1.)*5.).exp2()).clamp(10.,fs*0.45);let resonance=(c.resonance+applied.offsets[FILTER_TARGET_START+i*2+1]).clamp(0.,1.);filters[i].frame(x,cutoff,resonance,c.kind)})}else{
         let filtered = match self.settings.filter_order {
             1 => {
                 let a = self.filter(0, a, &applied);
@@ -267,6 +298,7 @@ impl EmbeddedHyacinthUltra {
             }
             _ => add(self.filter(0, a, &applied), self.filter(1, b, &applied)),
         };
+        add(dry,filtered)};
         let master = applied.level(
             LANES,
             (self.settings.master + applied.offsets[MASTER_TARGET]).clamp(0.0, 2.0),
@@ -274,7 +306,7 @@ impl EmbeddedHyacinthUltra {
         self.master_display
             .ultra_master_level
             .store(master.to_bits(), Ordering::Relaxed);
-        let result = add(dry, filtered).map(|x| finite(x * master));
+        let result = combined.map(|x| finite(x * master));
         self.rack_signals[OUTPUT_AUDIO] = finite((result[0] + result[1]) * 0.5);
         let peak = result[0].abs().max(result[1].abs()).min(1.0);
         let coefficient = if peak > self.level {
@@ -293,7 +325,7 @@ impl EmbeddedHyacinthUltra {
         self.rack_signals
     }
 
-    fn modulate_engines(&mut self, sources: &[f32; 8], external: &Offsets) {
+    fn modulate_engines(&mut self, sources: &[f32], external: &Offsets) {
         let mut masks = if self.settings.bypass {
             [0; LANES]
         } else {
@@ -388,6 +420,7 @@ struct LaneSettings {
 
 #[derive(Clone, Copy)]
 struct FilterSettings {
+    surprise:bool,
     enabled: bool,
     kind: i32,
     cutoff: f32,
@@ -419,6 +452,7 @@ impl MixSettings {
             filters: std::array::from_fn(|i| {
                 let filter = &controls.filters[i];
                 FilterSettings {
+                    surprise:filter.surprise_mode.value()||filter.thermal_mode.value()||filter.gravity_mode.value()||filter.temporal_mode.value(),
                     enabled: filter.enabled.value(),
                     kind: filter.kind.value(),
                     cutoff: filter.cutoff.value(),
@@ -933,3 +967,7 @@ mod tests {
         assert_eq!(rack.underrun_count(), 0);
     }
 }
+
+struct InputAlignment{data:Box<[[f32;2];2048]>,at:usize}
+impl Default for InputAlignment{fn default()->Self{Self{data:Box::new([[0.;2];2048]),at:0}}}
+impl InputAlignment{fn frame(&mut self,x:Stereo,delay:usize)->Stereo{self.data[self.at]=x;let y=self.data[(self.at+2048-delay.min(2047))%2048];self.at=(self.at+1)%2048;y}}

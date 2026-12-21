@@ -1,0 +1,46 @@
+{
+  "name": "katana",
+  "source": "Hyacinth Ultra.blend",
+  "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+  "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+  "geometry_and_cameras_unchanged": true,
+  "saved_scene_structure_verified": true,
+  "lighting_unchanged": true,
+  "roughness_and_coat_unchanged": true,
+  "blender": "5.0.1",
+  "paint_srgb": {
+    "chassis": [
+      179,
+      170,
+      157
+    ],
+    "panel": [
+      143,
+      134,
+      122
+    ],
+    "inlay": [
+      160,
+      150,
+      136
+    ],
+    "tape": [
+      209,
+      201,
+      188
+    ]
+  },
+  "finish": "coated satin metal",
+  "faceplate": {
+    "file": "ultra-katana.png",
+    "width": 2160,
+    "height": 1470,
+    "sha256": "702645b4547e5337078589f01178eb16fc163899cc4d8f3ecd224903cd09437f"
+  },
+  "knob": {
+    "file": "ultra-knob-katana.png",
+    "width": 384,
+    "height": 384,
+    "sha256": "f88d6fc04bc62d294cf22e56da1801c163c1d3ac393c3d0b40ed45e8112c72e7"
+  }
+}

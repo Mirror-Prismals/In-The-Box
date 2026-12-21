@@ -87,6 +87,7 @@ fn make_plugin(mode: SynthesisMode, trigger: i32, wet: f32) -> ColorDistortionUl
     });
     let controls = Arc::new(controls);
     ColorDistortionUltra {
+        prediction_clock: Default::default(),
         runtime: Box::new(Runtime::new(48000.0, &controls)),
         controls,
         display: Arc::new(UltraDisplay::default()),
@@ -383,5 +384,20 @@ fn ultra_sample_rate_negotiation_matches_initialization_bounds() {
             process_mode: ProcessMode::Realtime,
         };
         assert!(!plugin.initialize(layout, &config, &mut InitHost));
+    }
+}
+
+#[test]
+fn midi_rate_follows_keys_while_lock_ignores_keys() {
+    for mode in [SynthesisMode::Original,SynthesisMode::Su3] {
+        let render=|trigger,note| {
+            let mut plugin=make_plugin(mode,trigger,1.);
+            let mut audio=vec![vec![0.;8192];2];
+            process(&mut plugin,&mut audio,None,120.,[on(0,0,note)]);
+            audio
+        };
+        let low=render(1,48);let high=render(1,72);
+        assert_ne!(low,high,"MIDI must change circuit clock: {mode:?}");
+        assert_eq!(render(2,48),render(2,72),"Lock must keep manual circuit clock: {mode:?}");
     }
 }

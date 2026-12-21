@@ -1,0 +1,107 @@
+{
+  "source_sha256": "50a85603d14aa0c756d32ccadd3860271b03fc9a7e8eb1798e9f749e35fea547",
+  "rate": 48000,
+  "block": 512,
+  "rubbers": [
+    "Soft gum",
+    "Tire",
+    "Silicone",
+    "Hard rubber"
+  ],
+  "steels": [
+    "Ribbon",
+    "Tube",
+    "Slab",
+    "Rod"
+  ],
+  "rooms": [
+    "Open air",
+    "Studio",
+    "Hall"
+  ],
+  "cases": [
+    {
+      "name": "default",
+      "rubber": "Soft gum",
+      "steel": "Ribbon",
+      "room": "Studio",
+      "overrides": {}
+    },
+    {
+      "name": "grip",
+      "rubber": "Soft gum",
+      "steel": "Ribbon",
+      "room": "Studio",
+      "overrides": {
+        "compression": 0.27,
+        "speed": 0.11,
+        "adhesion": 0.96,
+        "roughness": 0.23,
+        "radius": 8.0,
+        "thickness": 13.0,
+        "motion": 0.035,
+        "rate": 2.1,
+        "tilt": 0.21,
+        "ring": 0.56
+      }
+    },
+    {
+      "name": "squeal",
+      "rubber": "Tire",
+      "steel": "Tube",
+      "room": "Hall",
+      "overrides": {
+        "compression": 0.17,
+        "speed": 0.68,
+        "adhesion": 0.93,
+        "roughness": 0.12,
+        "radius": 5.0,
+        "thickness": 4.0,
+        "motion": 0.012,
+        "rate": 4.0,
+        "tilt": 0.12,
+        "ring": 0.72
+      }
+    },
+    {
+      "name": "chatter",
+      "rubber": "Silicone",
+      "steel": "Slab",
+      "room": "Open air",
+      "overrides": {
+        "compression": 0.15,
+        "speed": 1.5,
+        "adhesion": 0.78,
+        "roughness": 0.65,
+        "radius": 7.5,
+        "thickness": 9.0,
+        "motion": 0.17,
+        "rate": 38.0,
+        "tilt": 0.33,
+        "ring": 0.48
+      }
+    },
+    {
+      "name": "rasp",
+      "rubber": "Hard rubber",
+      "steel": "Rod",
+      "room": "Studio",
+      "overrides": {
+        "compression": 0.34,
+        "speed": 3.5,
+        "adhesion": 0.35,
+        "roughness": 0.85,
+        "radius": 6.0,
+        "thickness": 6.0,
+        "motion": 0.035,
+        "rate": 91.0,
+        "tilt": 0.24,
+        "ring": 0.34
+      }
+    }
+  ],
+  "coefficients": {
+    "bodies.z": "a18351add6720170940a60ae695f011d1537ce36bd3d45713da471036cca2e5b",
+    "rooms.bin": "1c5b87449c2d19e0b6b7c3de35db2444d3de6314ea92fbc05d8cb821881d21f5"
+  }
+}

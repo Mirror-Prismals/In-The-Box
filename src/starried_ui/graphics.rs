@@ -20,7 +20,7 @@ pub(super) fn alpha(mut color: Color, opacity: f64) -> Color {
 }
 
 pub(super) fn accent(engine: usize) -> Color {
-    [MINT, VIOLET, AMBER][engine.min(2)]
+    [MINT, VIOLET, AMBER, [0.42, 0.75, 1., 1.]][engine.min(3)]
 }
 
 fn rgba(color: Color) -> Color32 {

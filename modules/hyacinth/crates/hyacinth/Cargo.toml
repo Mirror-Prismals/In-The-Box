@@ -14,6 +14,8 @@ vst3 = ["nih_plug/vst3"]
 clap = []
 
 [dependencies]
+surprise-controls = { path = "../../../surprise-controls" }
+surprise-dsp = { path = "../../../surprise-dsp" }
 mirror-rack-modulation = { path = "../../../rack-modulation" }
 hyacinth-dsp = { path = "../hyacinth-dsp" }
 nih_plug = { path = "../../../../vendor/nih-plug", default-features = false }

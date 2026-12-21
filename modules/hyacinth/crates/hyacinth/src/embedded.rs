@@ -15,6 +15,7 @@ pub struct EmbeddedHyacinth {
     latency: u32,
     offline: bool,
     worker_stalled: bool,
+    pending_fresh: bool,
     last_parameter_modulation: Option<worker::EngineParameterModulation>,
     next_parameter_rebuild: u64,
     sample_rate: f32,
@@ -70,6 +71,7 @@ impl EmbeddedHyacinth {
             latency,
             offline,
             worker_stalled: false,
+            pending_fresh: false,
             last_parameter_modulation: None,
             next_parameter_rebuild: 0,
             sample_rate,
@@ -111,6 +113,9 @@ impl EmbeddedHyacinth {
                 self.hyacinth.display.open.load(Ordering::Relaxed),
                 Ordering::Relaxed,
             );
+        if self.pending_fresh {
+            if let Some(worker)=&self.hyacinth.worker {if worker.bus.commands.push(worker::Command::RecreateAt(self.position)).is_ok(){self.pending_fresh=false;}}
+        }
         self.hyacinth.begin_processing(Some(self.position), voice_amp, audition);
     }
 
@@ -188,6 +193,9 @@ impl EmbeddedHyacinth {
         }
     }
 
+    pub(crate) fn queue_fresh(&mut self) {
+        self.hyacinth.epoch=self.hyacinth.epoch.wrapping_add(1);self.pending_fresh=true;
+    }
     pub fn reset(&mut self) {
         // Preserve the monotonic clock: a rendering worker can still hold samples
         // for the preceding transport state, and the new delay line starts empty.
@@ -218,10 +226,12 @@ impl EmbeddedHyacinth {
             .load(Ordering::Relaxed)
     }
 
-    pub fn frame(&mut self) -> [f32; 2] {
+    pub fn frame(&mut self) -> [f32;2]{self.frame_with_input([0.;2])}
+    pub fn frame_with_input(&mut self,input:[f32;2]) -> [f32; 2] {
         let render_at = self.position;
         self.position += 1;
         let bus = &self.hyacinth.worker.as_ref().expect("Hyacinth worker").bus;
+        if bus.input.push((render_at,input)).is_err(){bus.underruns.fetch_add(1,Ordering::Relaxed);}
         bus.render_until.store(self.position, Ordering::Release);
         let sample = match render_at.checked_sub(u64::from(self.latency)) {
             Some(expected) => {

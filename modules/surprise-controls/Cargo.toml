@@ -1,0 +1,11 @@
+[package]
+name = "surprise-controls"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+temporal-dsp = { path = "../temporal-dsp" }
+gravity-dsp = { path = "../gravity-dsp" }
+thermal-dsp = { path = "../thermal-dsp" }
+surprise-dsp = { path = "../surprise-dsp" }
+nih_plug = { path = "../../vendor/nih-plug", default-features = false }
+egui-baseview = { path = "../../vendor/egui-baseview", default-features = false, features = ["wgpu", "default_fonts", "tracing"] }

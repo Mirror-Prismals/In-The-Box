@@ -5,16 +5,77 @@ fn level(e: f32) -> f64 {
     ((e.max(0.) as f64 * 8000.).ln_1p() / 5.).clamp(0., 1.)
 }
 impl StarriedPanel {
-    pub(super) fn draw_faceplate(&self, canvas: &Canvas) {
+    fn draw_s(&self, canvas: &Canvas, s: &starried_dsp::Telemetry) {
+        let c = accent(3);
+        let values = self.controls.values();
+        let centers = [(190., 300.), (360., 300.), (530., 300.), (700., 300.)];
+        let coupling = plain(&values, SCoupling);
+        for i in 0..4 {
+            for j in i + 1..4 {
+                canvas.line(
+                    centers[i],
+                    centers[j],
+                    alpha(c, 0.08 + coupling * 0.25),
+                    0.7,
+                );
+            }
+        }
+        for (i, center) in centers.into_iter().enumerate() {
+            canvas.arc(center, 43., 0., 360., alpha(c, 0.2), 1.);
+            canvas.arc(center, 35., -90., -90. + 360. * level(s.activity[i]), c, 2.);
+            canvas.text(
+                &format!("{}", i + 1),
+                center.0 - 25.,
+                center.1 - 12.,
+                50.,
+                20.,
+                c,
+                true,
+                false,
+            );
+            canvas.text(
+                &format!(
+                    "{:.1} ms",
+                    plain(&values, SLength1 + i) + plain(&values, SLeftDelay)
+                ),
+                center.0 - 65.,
+                center.1 + 58.,
+                130.,
+                11.,
+                MUTED,
+                true,
+                true,
+            );
+        }
+        canvas.text(
+            "FOUR RESONATORS / DISPERSION / COUPLED RETURNS",
+            120.,
+            399.,
+            650.,
+            9.,
+            MUTED,
+            true,
+            true,
+        );
+    }
+
+    pub(super) fn draw_faceplate(&self, canvas: &Canvas, ctx: &egui_baseview::egui::Context) {
         let f = self.display.frame(self.selected);
         let s = &f.telemetry;
         let c = accent(self.selected);
-        let v = |id| self.controls.value(id);
+        let v = |id| {
+            (self.controls.value(id)
+                + f64::from(
+                    mirror_rack_modulation::ui::display_offset(ctx, id as u32 + 1)
+                        .unwrap_or_default(),
+                ))
+            .clamp(0., 1.)
+        };
         let order = self.order();
-        let active = (0..3).filter(|i| v(BranchEnabled0 + i) > 0.5).count();
+        let active = (0..4).filter(|i| v(branch_id(*i)) > 0.5).count();
         canvas.text("STARRIED", 88., 68., 380., 33., INK, false, false);
         canvas.text(
-            "REVERBERATION / THREE REALMS",
+            "REVERBERATION / FOUR REALMS",
             91.,
             116.,
             345.,
@@ -43,8 +104,8 @@ impl StarriedPanel {
                 } else {
                     0.
                 };
-            let center = (554. + 150. * slot as f64 + 46., y + 24.);
-            let col = if v(BranchEnabled0 + e) > 0.5 {
+            let center = (554. + 110. * slot as f64 + 31., y + 24.);
+            let col = if v(branch_id(e)) > 0.5 {
                 accent(e)
             } else {
                 alpha(MUTED, 0.42)
@@ -58,7 +119,7 @@ impl StarriedPanel {
                 if self.selected == e { 1.1 } else { 0.6 },
             );
             canvas.text(
-                ["Q", "R", "T"][e],
+                ["Q", "R", "T", "S"][e],
                 center.0 - 24.,
                 center.1 - 13.,
                 48.,
@@ -70,12 +131,12 @@ impl StarriedPanel {
             if self.selected == e {
                 canvas.star((center.0 + 30., center.1), 1.5, col)
             }
-            let p = (554. + 150. * slot as f64 + 130. - 32., center.1);
+            let p = (554. + 110. * slot as f64 + 83., center.1);
             canvas.arc(p, 7., -55., 235., col, 1.);
             canvas.line((p.0, p.1 - 9.), (p.0, p.1 - 1.), col, 1.);
         }
         if self.dragged_slot().is_some() {
-            let x = 554. + 150. * self.chain_target as f64 - 6.;
+            let x = 554. + 110. * self.chain_target as f64 - 6.;
             canvas.line((x, 76.), (x, 124.), INK, 1.5)
         }
         canvas.text(
@@ -93,6 +154,7 @@ impl StarriedPanel {
                 "Q / QUANTUM WALK",
                 "R / COMPLEX INTERFERENCE",
                 "T / THERMAL MOTION",
+                "S / RESONATOR",
             ][self.selected],
             88.,
             190.,
@@ -102,13 +164,14 @@ impl StarriedPanel {
             false,
             true,
         );
-        if v(BranchEnabled0 + self.selected) < 0.5 {
+        if v(branch_id(self.selected)) < 0.5 {
             canvas.text("STAGE BYPASSED", 650., 190., 150., 9., MUTED, true, true)
         }
         match self.selected {
             0 => self.draw_q(canvas, s),
             1 => self.draw_r(canvas, s),
-            _ => self.draw_t(canvas, s),
+            2 => self.draw_t(canvas, s),
+            _ => self.draw_s(canvas, s),
         }
         canvas.text("OUTPUT", 826., 190., 150., 10., MUTED, false, true);
         let db = if f.peak > 1e-8 {
@@ -146,6 +209,8 @@ impl StarriedPanel {
             canvas.text(
                 if self.selected == 0 {
                     "8 JUNCTIONS"
+                } else if self.selected == 3 {
+                    "4 COUPLED RESONATORS"
                 } else {
                     "4 COMPLEX PATHS"
                 },
@@ -160,6 +225,12 @@ impl StarriedPanel {
             canvas.text(
                 if self.selected == 0 {
                     "16 PASSAGES"
+                } else if self.selected == 3 {
+                    match plain(&self.controls.values(), SMode) as usize {
+                        1 => "DUAL",
+                        2 => "PING-PONG",
+                        _ => "SINGLE",
+                    }
                 } else {
                     "ROTATION + CNOT"
                 },
@@ -219,7 +290,7 @@ impl StarriedPanel {
         self.button(canvas, "CLEAR TAIL", 125., 100., false);
         if self.selected == 1 {
             self.button(canvas, "CNOT", 232., 92., v(CCnot) > 0.5)
-        } else {
+        } else if self.selected != 3 {
             self.button(canvas, "NEW PATTERN", 232., 110., false)
         }
         if self.selected == 2 {
@@ -228,6 +299,13 @@ impl StarriedPanel {
             self.button(canvas, &format_value(TMode, v(TMode)), 578., 91., true);
             self.button(canvas, "MAIN", 676., 75., !self.advanced);
             self.button(canvas, "MOTION / MIX", 758., 123., self.advanced);
+        } else if self.selected == 3 {
+            for (i, (name, x)) in [("SOUND", 232.), ("TIMING", 349.), ("ROUTING", 466.)]
+                .into_iter()
+                .enumerate()
+            {
+                self.button(canvas, name, x, 110., self.s_page == i);
+            }
         } else {
             canvas.text(
                 "DRAG TO ADJUST / DOUBLE-CLICK TO TYPE",

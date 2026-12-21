@@ -1,0 +1,15 @@
+{
+  "sample_rate": 48000,
+  "frames": 81920,
+  "windows": [
+    512,
+    1024
+  ],
+  "preset_switch_frames": 12288,
+  "source_sha256": {
+    "surprise": "7614bdf7fa6d63c5a4420f2d816cec212ee7d0471e6881fda9cfa71bebbee243",
+    "thermal": "144a89ef126cefb5b08fa22f3786376f927ea0a06b48e64bcd592e1dae80c765",
+    "gravity": "bb996e11f0e30980bb5aff423b278b5e362e6bdc9802d5b9ccb375538436f941",
+    "temporal": "da35d8d937662668d88bd589b3762db7e86795f342241b63842b824e442b44ce"
+  }
+}

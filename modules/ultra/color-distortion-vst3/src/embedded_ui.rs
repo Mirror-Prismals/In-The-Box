@@ -31,6 +31,8 @@ impl EmbeddedUltraPanel {
         }
     }
 
+    pub fn clear_instance_ui(&self,ctx:&egui::Context){crate::mod_drag::Routing::new(&self.controls,None).clear_instance(ctx);}
+
     pub fn preferred_size(&self) -> [f32; 2] {
         Self::CANVAS_SIZE
     }

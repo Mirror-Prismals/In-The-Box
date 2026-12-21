@@ -47,7 +47,7 @@ def main():
         'cargo_lock_sha256': hashlib.sha256((stage / 'Cargo.lock').read_bytes()).hexdigest(),
         'source': 'Committed repository files plus dependency sources pinned by Cargo.lock',
     }, indent=2) + '\n')
-    archive = output / f'InTheBox-{version}-VST3-source.zip'
+    archive = output / f'InTheBox-{version}-source.zip'
     # A fixed timestamp makes repeating the same source package reproducible.
     epoch = max(315532800, int(git(root, 'show', '-s', '--format=%ct', 'HEAD')))
     stamp = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).timetuple()[:6]

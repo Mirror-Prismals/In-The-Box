@@ -13,6 +13,8 @@ pub const OUTPUT_AUDIO: usize = 35;
 pub const INPUT_AMPLITUDE: usize = 36;
 pub const INPUT_PITCH: usize = 37;
 pub const ACTIVITY: usize = 38;
+pub const MACRO:usize=48;
+pub const SEQ:usize=52;
 pub const ENGINE_TARGET_BASE: u32 = 0x10000;
 pub const FM_INPUT_BASE: u32 = 0xff00;
 

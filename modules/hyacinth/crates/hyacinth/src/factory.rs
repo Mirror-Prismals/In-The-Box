@@ -1,6 +1,60 @@
 use hyacinth_dsp::engines::Engine;
 pub fn presets(e: Engine) -> Vec<(&'static str, Vec<(usize, f64)>)> {
     match e {
+        Engine::Elasticized => vec![
+            ("Grip",vec![(0,0.27),(1,0.11),(2,0.96),(3,0.23),(4,8.0),(5,13.0),(6,0.035),(7,2.1),(8,0.21),(10,0.56)]),
+            ("Squeal",vec![(0,0.17),(1,0.68),(2,0.93),(3,0.12),(4,5.0),(5,4.0),(6,0.012),(7,4.0),(8,0.12),(10,0.72)]),
+            ("Chatter",vec![(0,0.15),(1,1.5),(2,0.78),(3,0.65),(4,7.5),(5,9.0),(6,0.17),(7,38.0),(8,0.33),(10,0.48)]),
+            ("Rasp",vec![(0,0.34),(1,3.5),(2,0.35),(3,0.85),(4,6.0),(5,6.0),(6,0.035),(7,91.0),(8,0.24),(10,0.34)]),
+        ].into_iter().map(|(name,overrides)|{let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Elasticized as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();for(i,v)in overrides{values[i].1=v;}(name,values)}).collect(),
+
+        Engine::Glasswork => vec![
+            ("Hairline",vec![(0,0.65),(1,1.4),(2,0.17),(3,0.8),(4,0.32),(5,0.1),(7,0.77),(8,0.72)]),
+            ("Chain reaction",vec![(0,0.88),(1,11.0),(2,0.4),(3,2.6),(4,0.87),(5,0.38),(7,0.6),(8,0.9)]),
+            ("Crystal motor",vec![(0,0.61),(1,118.0),(2,0.48),(3,3.8),(4,0.52),(5,0.24),(7,0.72),(8,0.72)]),
+            ("White fracture",vec![(0,1.12),(1,53.0),(2,0.27),(3,7.5),(4,0.92),(5,0.74),(7,0.28),(8,1.0)]),
+            ("Collapse",vec![(0,1.3),(1,4.0),(2,0.44),(3,0.0),(4,1.0),(5,0.32),(7,0.75),(8,1.0)]),
+        ].into_iter().map(|(name,overrides)|{let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Glasswork as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();for(i,v)in overrides{values[i].1=v;}(name,values)}).collect(),
+
+        Engine::Soda => vec![
+            ("Pearl",vec![(0,2.6),(1,61.0),(2,55.0),(3,4.6),(4,3.1),(5,0.85),(6,0.22),(7,0.36),(8,0.33),(10,0.4)]),
+            ("Jet organ",vec![(0,164.0),(1,56.0),(2,100.0),(3,5.0),(4,8.5),(5,0.36),(6,0.66),(7,0.3),(8,0.17),(10,0.83)]),
+            ("Cavitation",vec![(0,43.0),(1,102.0),(2,71.0),(3,12.0),(4,3.6),(5,0.9),(6,0.76),(7,0.95),(8,0.78),(10,0.45)]),
+            ("Submarine",vec![(0,85.0),(1,62.0),(2,123.0),(3,3.7),(4,15.0),(5,0.4),(6,0.79),(7,0.18),(8,0.25),(10,0.95)]),
+            ("Cloud chorus",vec![(0,285.0),(1,87.0),(2,83.0),(3,8.0),(4,5.2),(5,0.71),(6,0.9),(7,0.7),(8,0.45),(10,0.65)]),
+            ("Free boil",vec![(0,0.0),(1,0.0),(2,42.0),(3,15.0),(4,5.8),(5,0.89),(6,0.85),(7,1.0),(8,1.0),(10,0.38)]),
+        ].into_iter().map(|(name,overrides)|{let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Soda as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();for(i,v)in overrides{values[i].1=v;}(name,values)}).collect(),
+
+        Engine::Katana => vec![
+            ("Swords",vec![]),
+            ("Pipes",vec![(8,1.),(10,1.),(12,1.)]),
+            ("Mixed",vec![(8,2.),(12,1.)]),
+            ("Held surface",vec![(0,0.04),(1,0.),(2,0.),(5,0.8)]),
+        ].into_iter().map(|(name,overrides)|{let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Katana as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();for(i,v)in overrides{values[i].1=v;}(name,values)}).collect(),
+        Engine::Quadrature => vec![
+            ("Two rooms",vec![]),
+            ("Slow orbit",vec![(3,3.),(4,4.),(5,0.7),(6,1.),(9,12.),(12,1.)]),
+            ("Vanishing twins",vec![(0,45.),(3,0.),(4,0.),(5,0.8),(6,0.8),(9,0.)]),
+            ("One encoding axis",vec![(1,0.)]),
+        ].into_iter().map(|(name,overrides)|{let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Quadrature as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();for(i,v)in overrides{values[i].1=v;}(name,values)}).collect(),
+        Engine::Pneuma => vec![
+            ("Coupled jets",vec![]),
+            ("Independent jets",vec![(5,0.)]),
+            ("Pressure contrast",vec![(0,110.),(1,320.),(5,0.72)]),
+            ("Offset edge",vec![(9,0.35),(8,0.42),(5,0.38)]),
+        ].into_iter().map(|(name,overrides)|{
+            let mut values:Vec<_>=hyacinth_dsp::engines::SPECS[Engine::Pneuma as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect();
+            for (index,value) in overrides {values[index].1=value;}
+            (name,values)
+        }).collect(),
+        Engine::Moonshine => vec![
+            ("Original 1 / 5A",vec![(0,6.0),(1,0.0),(2,1.0),(3,0.13),(4,0.67),(5,0.85),(6,0.38),(7,0.18),(8,0.35),(9,8.0),(10,0.35),(11,0.28),(12,4097.0),(13,45.0),(14,0.0)]),
+            ("Original 2 / 3A",vec![(0,3.0),(1,0.12),(2,0.5),(3,0.22),(4,0.5),(5,0.8),(6,0.55),(7,0.4),(8,0.78),(9,5.0),(10,0.12),(11,0.28),(12,0.0),(13,45.0),(14,1.0)]),
+            ("Original 3 / 7A",vec![(0,8.0),(1,0.2),(2,1.01),(3,-0.18),(4,0.9),(5,0.95),(6,0.72),(7,0.25),(8,0.82),(9,14.0),(10,0.4),(11,0.28),(12,1932817.0),(13,45.0),(14,0.0)]),
+            ("Original 4 / Subgroup orbit",vec![(0,12.0),(1,0.0),(2,0.75),(3,0.04),(4,0.83),(5,0.6),(6,0.65),(7,0.12),(8,0.54),(9,6.0),(10,0.9),(11,0.28),(12,11874739.0),(13,45.0),(14,1.0)]),
+            ("Original 5 / 13A",vec![(0,10.0),(1,0.26),(2,1.4),(3,0.32),(4,0.66),(5,1.0),(6,0.85),(7,0.6),(8,0.55),(9,19.0),(10,0.2),(11,0.28),(12,11252101.0),(13,45.0),(14,0.0)]),
+        ],
+
         Engine::Percolation => vec![
             ("Inspect burn / 2 Hz",vec![(0,2.),(3,0.)]),
             ("Fresh forest / 128 Hz",vec![(0,128.),(3,1.)]),
@@ -1155,6 +1209,25 @@ pub fn presets(e: Engine) -> Vec<(&'static str, Vec<(usize, f64)>)> {
             ("Overtaking pair", vec![]),
             ("Head-on pair", vec![(6, 2.)]),
         ],
-        _ => vec![],
+        _ => if e==Engine::Memory {vec![("Original material",hyacinth_dsp::graph::specs(0).iter().skip(1).enumerate().map(|(i,s)|(i,s.default)).collect())]} else {vec![("Original startup",hyacinth_dsp::engines::SPECS[e as usize].iter().enumerate().map(|(i,s)|(i,s.default)).collect())]},
     }
 }
+
+#[cfg(test)]
+mod pneuma_tests {
+    use super::*;
+    #[test]
+    fn original_setups_replace_the_whole_parameter_bank(){
+        let presets=presets(Engine::Pneuma);
+        assert_eq!(presets.len(),4);
+        for (_,values) in &presets {assert_eq!(values.len(),14);}
+        assert_eq!(presets[0].1[0],(0,180.));
+        assert_eq!(presets[0].1[5],(5,0.55));
+        assert_eq!(presets[1].1[5],(5,0.));
+        assert_eq!(presets[2].1[0],(0,110.));
+        assert_eq!(presets[2].1[1],(1,320.));
+        assert_eq!(presets[3].1[9],(9,0.35));
+    }
+}
+
+#[cfg(test)]mod startup_coverage_tests{use super::*;#[test]fn every_non_material_engine_has_valid_startup_settings(){for e in 1..hyacinth_dsp::engines::SPECS.len(){let engine=Engine::from_index(e);let starts=presets(engine);assert!(!starts.is_empty(),"{} has no startup",engine.name());for(_,values)in starts{for(i,v)in values{let spec=&hyacinth_dsp::engines::SPECS[e][i];assert!(v.is_finite()&&v>=spec.lo&&v<=spec.hi,"{} {}",engine.name(),spec.label);}}}}}

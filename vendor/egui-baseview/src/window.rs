@@ -18,6 +18,7 @@ use nih_plug::log::{error, warn};
 use tracing::{error, warn};
 
 pub struct Queue<'a> {
+    native_view: usize,
     bg_color: &'a mut Rgba,
     close_requested: &'a mut bool,
     physical_size: &'a mut PhySize,
@@ -26,12 +27,14 @@ pub struct Queue<'a> {
 
 impl<'a> Queue<'a> {
     pub(crate) fn new(
+        native_view: usize,
         bg_color: &'a mut Rgba,
         close_requested: &'a mut bool,
         physical_size: &'a mut PhySize,
         key_capture: &'a mut KeyCapture,
     ) -> Self {
         Self {
+            native_view,
             bg_color,
             //renderer,
             //repaint_requested,
@@ -40,6 +43,9 @@ impl<'a> Queue<'a> {
             key_capture,
         }
     }
+
+    /// Native AppKit content view for embedded original module editors.
+    pub fn native_view(&self) -> usize { self.native_view }
 
     /// Set the background color.
     pub fn bg_color(&mut self, bg_color: Rgba) {
@@ -117,7 +123,7 @@ where
     pointer_pos_in_window_points: Option<egui::Pos2>,
     current_cursor_icon: baseview::MouseCursor,
 
-    renderer: Renderer,
+    renderer: Option<Renderer>,
 
     clipboard_ctx: Option<copypasta::ClipboardContext>,
 
@@ -151,11 +157,6 @@ where
         B: FnMut(&egui::Context, &mut Queue, &mut State),
         B: 'static + Send,
     {
-        let renderer = Renderer::new(window, graphics_config).unwrap_or_else(|err| {
-            // TODO: better error log and not panicking, but that's gonna require baseview changes
-            error!("oops! the gpu backend couldn't initialize! \n {err}");
-            panic!("gpu backend failed to initialize: \n {err}")
-        });
         let egui_ctx = egui::Context::default();
 
         // Assume scale for now until there is an event with a new one.
@@ -172,21 +173,33 @@ where
         };
         let viewport_id = egui::ViewportId::default();
 
-        let mut egui_input = egui::RawInput {
-            max_texture_side: Some(renderer.max_texture_side()),
-            ..Default::default()
-        };
-        let _ = egui_input.viewports.insert(viewport_id, viewport_info);
-
         let mut physical_size = PhySize {
             width: (open_settings.logical_width * native_pixels_per_point as f64).round() as u32,
             height: (open_settings.logical_height * native_pixels_per_point as f64).round() as u32,
         };
 
+        // Editor creation runs inside a host callback. If no backend works,
+        // close only this child window, leaving the plug-in and DAW running.
+        let renderer = Renderer::new(
+            window,
+            graphics_config,
+            #[cfg(feature = "wgpu")]
+            physical_size,
+        )
+        .map_err(|err| error!("Cannot initialize editor graphics: {err}"))
+        .ok();
+
+        let mut egui_input = egui::RawInput {
+            max_texture_side: renderer.as_ref().map(Renderer::max_texture_side),
+            ..Default::default()
+        };
+        let _ = egui_input.viewports.insert(viewport_id, viewport_info);
+
         let mut bg_color = Rgba::BLACK;
         let mut close_requested = false;
         let mut key_capture = KeyCapture::default();
         let mut queue = Queue::new(
+            match window.raw_window_handle() { raw_window_handle::RawWindowHandle::AppKit(h) => h.ns_view as usize, _ => 0 },
             &mut bg_color,
             &mut close_requested,
             &mut physical_size,
@@ -341,7 +354,16 @@ where
     U: 'static + Send,
 {
     fn on_frame(&mut self, window: &mut Window) {
+        // A host can temporarily collapse its child. Do not consume texture
+        // uploads or configure a zero-sized surface during that time.
+        if self.physical_size.width == 0 || self.physical_size.height == 0 {
+            return;
+        }
         let input = self.prepare_input();
+        let Some(renderer) = self.renderer.as_mut() else {
+            window.close();
+            return;
+        };
         let Some(state) = &mut self.user_state else {
             return;
         };
@@ -351,6 +373,7 @@ where
 
         //let mut repaint_requested = false;
         let mut queue = Queue::new(
+            match window.raw_window_handle() { raw_window_handle::RawWindowHandle::AppKit(h) => h.ns_view as usize, _ => 0 },
             &mut self.bg_color,
             &mut self.close_requested,
             &mut self.physical_size,
@@ -418,7 +441,7 @@ where
         // end_pass consumes texture updates. A skipped frame must not lose
         // glyphs or image uploads that later frames will reference.
         if do_repaint_now || !full_output.textures_delta.is_empty() {
-            self.renderer.render(
+            renderer.render(
                 #[cfg(feature = "opengl")]
                 window,
                 self.bg_color,

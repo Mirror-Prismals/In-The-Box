@@ -9,7 +9,13 @@ use std::{
 const FORMAT: &str = "in-the-box-rack-preset";
 const VERSION: u64 = 1;
 const EXTENSION: &str = ".itb-rack.json";
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BYTES: usize = 128 * 1024 * 1024;
+
+#[derive(Clone,Copy,Default,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+pub enum Usage {#[default] Unspecified, Either, AudioInput, MidiNotes}
+impl Usage {pub fn label(self)->&'static str{match self{Self::Unspecified=>"Unspecified",Self::Either=>"Audio or MIDI",Self::AudioInput=>"External audio required",Self::MidiNotes=>"MIDI notes required"}}pub fn available(self,has_audio:bool)->bool{self!=Self::AudioInput||has_audio}}
+pub fn usage(name:&str)->Usage{let read=||->Option<Usage>{let name=checked_name(name).ok()?;let bytes=fs::read(directory().ok()?.join(format!("{name}{EXTENSION}"))).ok()?;if bytes.len()>MAX_BYTES{return None;}let json:serde_json::Value=serde_json::from_slice(&bytes).ok()?;serde_json::from_value(json.get("usage")?.clone()).ok()};read().unwrap_or_default()}
+pub fn save_with_usage(name:&str,state:&PluginState,usage:Usage)->Result<(),String>{save_in_with_usage(&directory()?,name,state,usage)}
 
 fn user_path(variable: &str) -> Option<PathBuf> {
     std::env::var_os(variable)
@@ -141,7 +147,8 @@ pub fn save(name: &str, state: &PluginState) -> Result<(), String> {
     save_in(&directory()?, name, state)
 }
 
-fn save_in(directory: &Path, name: &str, state: &PluginState) -> Result<(), String> {
+fn save_in(directory: &Path, name: &str, state: &PluginState) -> Result<(), String> {save_in_with_usage(directory,name,state,Usage::Unspecified)}
+fn save_in_with_usage(directory: &Path, name: &str, state: &PluginState, usage:Usage) -> Result<(), String> {
     let name = checked_name(name)?;
     if state
         .params
@@ -155,6 +162,7 @@ fn save_in(directory: &Path, name: &str, state: &PluginState) -> Result<(), Stri
     let bytes = serde_json::to_vec_pretty(&serde_json::json!({
         "format": FORMAT,
         "version": VERSION,
+        "usage": usage,
         "state": state,
     }))
     .map_err(encode_error)?;
@@ -263,3 +271,5 @@ mod tests {
         result.unwrap();
     }
 }
+
+#[cfg(test)]mod usage_tests{use super::*;#[test]fn only_explicit_external_audio_requirements_disable_a_midi_instance(){assert!(!Usage::AudioInput.available(false));assert!(Usage::AudioInput.available(true));for usage in[Usage::Unspecified,Usage::Either,Usage::MidiNotes]{assert!(usage.available(false));assert!(usage.available(true));}}}

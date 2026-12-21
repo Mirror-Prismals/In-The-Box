@@ -1,4 +1,4 @@
-//! Whole-instrument patches for the Ultra editor. Disk access stays in the editor.
+//! Whole-instrument patches for the Color Distortion Original editor. Disk access stays in the editor.
 use crate::ultra_params::UltraControls;
 use nih_plug::prelude::{GuiContext, ParamPtr, Params, PluginState};
 use serde_json::{json, Map, Value};
@@ -38,6 +38,7 @@ pub(crate) struct Preset {
     pub category: String,
     pub description: String,
     pub voices: Option<u32>,
+    pub usage: String,
     state: PluginState,
     path: Option<PathBuf>,
 }
@@ -107,7 +108,7 @@ impl StateSchema {
                 "params": defaults,
                 "fields": parameters.serialize_fields(),
             }))
-            .expect("Ultra parameter defaults must form a valid plugin state"),
+            .expect("Color Distortion Original parameter defaults must form a valid plugin state"),
             bounds,
         }
     }
@@ -115,7 +116,7 @@ impl StateSchema {
     fn decode(&self, value: &Value) -> Result<PluginState, String> {
         let params = value["params"]
             .as_object()
-            .ok_or("Missing Ultra patch parameters")?;
+            .ok_or("Missing Color Distortion Original patch parameters")?;
         let mut state = self.defaults.clone();
         if let Some(version) = value["version"].as_str() {
             state.version = version.to_owned();
@@ -127,7 +128,7 @@ impl StateSchema {
             let bounds = self
                 .bounds
                 .get(id)
-                .ok_or_else(|| format!("Unknown Ultra parameter {id}"))?;
+                .ok_or_else(|| format!("Unknown Color Distortion Original parameter {id}"))?;
             if !bounds.accepts(encoded) {
                 return Err(format!("Invalid value for {id}"));
             }
@@ -136,8 +137,8 @@ impl StateSchema {
             state.params.insert(id.clone(), value);
         }
         if let Some(fields) = value.get("fields") {
-            for (id, encoded) in fields.as_object().ok_or("Invalid Ultra patch fields")? {
-                let serialized = encoded.as_str().ok_or("Invalid persisted Ultra field")?;
+            for (id, encoded) in fields.as_object().ok_or("Invalid Color Distortion Original patch fields")? {
+                let serialized = encoded.as_str().ok_or("Invalid persisted Color Distortion Original field")?;
                 if self.defaults.fields.contains_key(id) {
                     serde_json::from_str::<Value>(serialized)
                         .map_err(|_| format!("Invalid persisted value for {id}"))?;
@@ -203,6 +204,7 @@ impl Preset {
             category: category.into(),
             description: description.into(),
             voices,
+            usage: "Unspecified".into(),
             state,
             path: None,
         })
@@ -210,7 +212,7 @@ impl Preset {
 
     fn from_file(path: &Path, schema: &StateSchema) -> Result<Self, String> {
         let value = read_document(path, MAX_PATCH_BYTES)?;
-        check_format(&value, PATCH_FORMAT, "Ultra preset")?;
+        check_format(&value, PATCH_FORMAT, "Color Distortion Original preset")?;
         let name = value["name"].as_str().ok_or("Missing preset name")?;
         let category = value
             .get("category")
@@ -220,6 +222,7 @@ impl Preset {
             .map_or(Ok(""), |v| v.as_str().ok_or("Invalid preset description"))?;
         let state = schema.decode(&value["state"])?;
         let mut preset = Self::new(name, category, description, state)?;
+        preset.usage=value.get("usage").and_then(Value::as_str).filter(|s|["Unspecified","Either","AudioInput","MidiNotes"].contains(s)).unwrap_or("Unspecified").into();
         preset.path = Some(path.to_owned());
         Ok(preset)
     }
@@ -256,11 +259,12 @@ impl Preset {
             "name": self.name,
             "category": self.category,
             "description": self.description,
+            "usage": self.usage,
             "state": state,
         }))
         .map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_PATCH_BYTES {
-            return Err("Ultra preset exceeds 256 KiB".into());
+            return Err("Color Distortion Original preset exceeds 256 KiB".into());
         }
         fs::create_dir_all(directory).map_err(|e| e.to_string())?;
         let path = directory.join(format!("{}.{PATCH_EXTENSION}", self.name));
@@ -359,6 +363,10 @@ impl Library {
         category: &str,
         description: &str,
     ) -> Result<(), String> {
+        self.save_user_with_usage(context,name,category,description,"Unspecified")
+    }
+    pub fn save_user_with_usage(&mut self,context:&dyn GuiContext,name:&str,category:&str,description:&str,usage:&str)->Result<(),String>{
+        if !["Unspecified","Either","AudioInput","MidiNotes"].contains(&usage){return Err("Invalid preset usage".into());}
         let directory = self
             .directory
             .as_ref()
@@ -366,7 +374,8 @@ impl Library {
             .join("User");
         let captured = serde_json::to_value(context.get_state()).map_err(|e| e.to_string())?;
         let state = self.schema.decode(&captured)?;
-        let preset = Preset::new(name, category, description, state)?;
+        let mut preset = Preset::new(name, category, description, state)?;
+        preset.usage=usage.into();
         preset.save(&directory)?;
         self.refresh();
         Ok(())
@@ -504,7 +513,7 @@ fn scan_pack(
     warnings: &mut Vec<String>,
 ) -> Result<Expansion, String> {
     let manifest = read_document(&directory.join("pack.json"), MAX_MANIFEST_BYTES)?;
-    check_format(&manifest, PACK_FORMAT, "Ultra expansion")?;
+    check_format(&manifest, PACK_FORMAT, "Color Distortion Original expansion")?;
     let name = manifest["name"]
         .as_str()
         .map(str::trim)
@@ -746,3 +755,5 @@ mod tests {
         assert!(pack_directory.join("Drone.ultrapreset").is_file());
     }
 }
+
+#[cfg(test)]mod usage_metadata_tests{use super::*;#[test]fn legacy_patches_remain_unclassified_and_tags_do_not_change_sound_parameters(){let schema=StateSchema::new();let state=schema.decode(&json!({"params":{}})).unwrap();let mut p=Preset::new("Input side","Utility","",state).unwrap();assert_eq!(p.usage,"Unspecified");let before=serde_json::to_value(&p.state).unwrap();p.usage="AudioInput".into();assert_eq!(serde_json::to_value(&p.state).unwrap(),before);}}

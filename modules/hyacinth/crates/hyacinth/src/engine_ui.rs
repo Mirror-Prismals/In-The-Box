@@ -4,6 +4,8 @@ mod engine_scene;
 pub(crate) mod engine_visuals;
 #[path = "modeled_ui.rs"]
 mod modeled;
+#[path = "engine_faces.rs"]
+pub(crate) mod faces;
 #[cfg(feature = "embedded")]
 #[path = "ultra_engine_workspace.rs"]
 pub(crate) mod workspace;
@@ -13,12 +15,17 @@ use hyacinth_dsp::engines::{Action, Engine, Patch, View, SPECS};
 use nih_plug::prelude::*;
 use std::sync::Arc;
 pub struct State {
+    pub(crate) activity: crate::knob_activity::Activity,
     pub engine: usize,
     panels: Vec<Option<egui::TextureHandle>>,
     model_base: Option<egui::TextureHandle>,
+    face_art: faces::Art,
     control_page: usize,
     knob_drag: [crate::knob_interaction::KnobState;24],
     tools_open: bool,
+    soda_pad_gate: Option<f32>,
+    glasswork_pad_gate: Option<f32>,
+    elasticized_pad_gate: Option<f32>,
     pub values: [Option<f32>; 24],
     pub seed_text: String,
     pub rate_text: String,
@@ -36,12 +43,17 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            activity: Default::default(),
             engine: 0,
             panels: (0..16).map(|_|None).collect(),
             model_base: None,
+            face_art: faces::Art::default(),
             control_page: 0,
             knob_drag: [crate::knob_interaction::KnobState::default();24],
             tools_open: false,
+            soda_pad_gate: None,
+            glasswork_pad_gate: None,
+            elasticized_pad_gate: None,
             values: [None; 24],
             seed_text: String::new(),
             rate_text: String::new(),
@@ -209,6 +221,7 @@ pub fn panel(
         }
         if let Some(w) = &state.preview {
             let settings = worker::Settings {
+                    rate_lock: c.rate_lock.value(),
                 voices: c.voices.value() as usize,
                 voice_amp: None,
                 free_note: Some(c.free_note.value() as u8),
@@ -489,6 +502,7 @@ fn panel_content(
                 .spacing([16., 10.])
                 .show(ui, |ui| {
                     for (i, spec) in specs.iter().enumerate() {
+                        if e==Engine::Snow&&i==5 {continue;}
                         ui.label(spec.label);
                         let mut v = patch.values[i] as f32;
                         let response = if !spec.choices.is_empty() {
@@ -686,11 +700,12 @@ fn draw_field(
         }
     } else if e == Engine::Egress {
         for s in &state.view.lines {
-            p.circle_filled(
-                rect.min + Vec2::new(s[0] as f32 * w, s[1] as f32 * h),
-                3.,
-                gold,
-            );
+            let center=rect.min+Vec2::new(s[0] as f32*w,s[1] as f32*h);
+            if s[2]==0. {p.circle_filled(center,3.,gold);}else{
+                let angle=s[3] as f32;let strain=s[2] as f32;
+                let points=(0..24).map(|i|{let a=std::f32::consts::TAU*i as f32/24.;let x=3.*(1.-strain)*a.cos();let y=3.*(1.-0.35*strain)*a.sin();center+Vec2::new(x*angle.cos()-y*angle.sin(),x*angle.sin()+y*angle.cos())}).collect();
+                p.add(egui::Shape::convex_polygon(points,gold,Stroke::NONE));
+            }
         }
         if response.dragged() || response.clicked() {
             if let Some(at) = response.interact_pointer_pos() {
@@ -859,7 +874,7 @@ fn keyboard(
         }
         if matches!(
             e,
-            Engine::Omni | Engine::Chain | Engine::Snow | Engine::Contact | Engine::Piano | Engine::Percolation | Engine::Ubiquitin
+            Engine::Omni | Engine::Chain | Engine::Snow | Engine::Contact | Engine::Piano | Engine::Percolation | Engine::Ubiquitin | Engine::Quadrature
         ) {
             let label = if e == Engine::Piano {
                 "Sustain"

@@ -1,4 +1,4 @@
-//! The complete Hyacinth Ultra patch library.
+//! The complete Original Hyacinth patch library.
 use crate::ultra_presets;
 use egui_baseview::egui::{self, Color32, RichText, ScrollArea, Stroke, Ui};
 use nih_plug::prelude::GuiContext;
@@ -14,8 +14,8 @@ const SELECTED: Color32 = Color32::from_rgb(77, 61, 102);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Library {
-    #[default]
     Factory,
+    #[default]
     User,
 }
 
@@ -49,7 +49,7 @@ impl Browser {
         if ui
             .add_enabled(has_host, button)
             .on_hover_text(format!(
-                "Browse and save Hyacinth Ultra presets · {current}"
+                "Browse and save Original Hyacinth presets · {current}"
             ))
             .clicked()
         {
@@ -109,7 +109,7 @@ impl Browser {
     ) -> bool {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Hyacinth Ultra presets")
+                RichText::new("Original Hyacinth presets")
                     .size(23.)
                     .color(IVORY),
             );
@@ -187,9 +187,11 @@ impl Browser {
     }
 
     fn navigation(&mut self, ui: &mut Ui) {
+        self.library=Library::User;
+        if matches!(self.selected,Some(Selection::Factory(_))){self.selected=None;}
         ui.label(RichText::new("Library").color(CHAMPAGNE).strong());
         ui.add_space(4.);
-        for (library, label) in [(Library::Factory, "Factory"), (Library::User, "User")] {
+        for (library, label) in [(Library::User, "User")] {
             if row(ui, self.library == library, label).clicked() && self.library != library {
                 self.library = library;
                 self.category = None;

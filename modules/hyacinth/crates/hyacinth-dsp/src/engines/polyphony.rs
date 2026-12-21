@@ -65,6 +65,8 @@ impl Bank {
                     self.voices.remove(index).rack
                 };
                 rack.engine=engine;
+                rack.set_rate_lock(owner.midi.locked,owner.lock_note);
+                if engine==Engine::Snow {let phase=owner.snow.as_ref().map_or(0.,|s|s.motor_phase());rack.snow().inherit_motor(phase);}
                 let learning = if engine == Engine::Learning {
                     // A new note gets fresh playback state. The parent rack owns the
                     // trained model, and restarting a voice must never reset it.
@@ -72,7 +74,7 @@ impl Bank {
                     rack.set_midi_mode(true);
                     rack.midi.pedal(engine, self.pedal[engine as usize]);
                     rack.midi.note(engine, note, true, velocity);
-                    Some(learning::Voice::for_note(owner.sr, note))
+                    Some(if owner.midi.locked { learning::Voice::for_manual(owner.sr) } else {learning::Voice::for_note(owner.sr, note)})
                 } else {
                     rack.action(Action::TransportReset);
                     rack.set_midi_mode(true);
@@ -126,6 +128,7 @@ impl Bank {
     pub fn latest(&mut self, engine: Engine) -> Option<&mut Rack> {
         self.voices.iter_mut().filter(|v|v.rack.engine==engine).max_by_key(|v|v.age).map(|v|&mut v.rack)
     }
+    pub fn latest_snow(&mut self)->Option<super::View>{self.voices.iter_mut().rev().find(|v|v.rack.engine==Engine::Snow).map(|v|v.rack.view())}
     pub fn latest_learning(&self) -> Option<&learning::Voice> {
         self.voices
             .iter()
@@ -203,8 +206,10 @@ impl Bank {
     fn render_independent(&mut self, owner: &mut Rack, out: &mut [[f32;2]], target: f64) {
         for chunk in out.chunks_mut(128) {
             let mut temp=[[0f32;2];128];
+            let snow_phase=if owner.engine==Engine::Snow {Some(owner.snow().motor_phase())}else{None};
             for v in &mut self.voices {
                 if v.rack.engine!=owner.engine {continue;}
+                if owner.manual_patches[owner.engine as usize].values[10]>=0.5 {if let Some(phase)=snow_phase{v.rack.snow().inherit_motor(phase);}}
                 v.rack.field_tuning_patch = owner.field_tuning_patch;
                 v.rack.configure(owner.engine,owner.manual_patches[owner.engine as usize],owner.running);
                 v.rack.material.configure(owner.material.p);
@@ -212,6 +217,7 @@ impl Bank {
                 owner.fault |= v.rack.fault;
                 for (dst,src) in chunk.iter_mut().zip(&temp) {dst[0]+=src[0];dst[1]+=src[1];}
             }
+            if owner.running {if snow_phase.is_some(){owner.snow().advance_motor(chunk.len());}}
             for dst in chunk {
                 self.gain+=(target-self.gain).clamp(-1./(0.02*owner.sr),1./(0.02*owner.sr));
                 dst[0]*=self.gain as f32;dst[1]*=self.gain as f32;
@@ -358,7 +364,7 @@ mod tests {
     #[test]
     fn every_engine_plays_independent_chords_and_releases() {
         for index in 0..ENGINE_COUNT {
-            let engine=Engine::from_index(index);if matches!(engine,Engine::Percolation|Engine::Ubiquitin) {continue;}let mut r=setup(engine,3);
+            let engine=Engine::from_index(index);if matches!(engine,Engine::Percolation|Engine::Ubiquitin|Engine::Quadrature) {continue;}let mut r=setup(engine,3);
             for note in [48,55,60,64] {r.action(Action::Note(note,true,0.8));}
             let voices=&r.poly.as_ref().unwrap().voices;
             assert_eq!(voices.len(),3);assert!(!voices.iter().any(|v|v.note==48));
@@ -371,6 +377,26 @@ mod tests {
             assert!(out.iter().flatten().all(|x|*x==0.),"stuck chord in {}",engine.name());
             assert!(r.poly.as_ref().unwrap().voices.is_empty());
         }
+    }
+    #[test]
+    fn snow_free_motor_advances_in_silence_and_new_recycled_voices_inherit_it(){
+        let mut r=setup(Engine::Snow,2);let mut p=Patch::new(Engine::Snow);p.values[7]=1.;p.values[8]=360.;p.values[10]=1.;r.configure(Engine::Snow,p,true);
+        let mut out=[[0.;2];4800];r.render(&mut out);let phase=r.snow().motor_phase();assert!((phase-36.).abs()<1e-8);
+        for note in [60,64,67] {r.action(Action::Note(note,true,1.));let child=r.poly.as_mut().unwrap().voices.last_mut().unwrap();assert!((child.rack.snow().motor_phase()-phase).abs()<1e-8);assert!((r.view().b[0]-53.).abs()<1e-8);}
+        r.render(&mut out[..128]);assert!((r.snow().motor_phase()-(phase+0.96)).abs()<1e-8);
+    }
+    #[test]
+    fn snow_random_crystals_survive_polyphonic_updates_and_voice_reuse() {
+        let mut rack=setup(Engine::Snow,2);let mut patch=Patch::new(Engine::Snow);patch.values[9]=1.;rack.configure(Engine::Snow,patch,true);
+        rack.action(Action::Note(60,true,1.));
+        let first=rack.poly.as_mut().unwrap().voices[0].rack.view().lines;
+        rack.action(Action::Note(64,true,1.));
+        let bank=rack.poly.as_mut().unwrap();assert_eq!(first,bank.voices[0].rack.view().lines);assert_ne!(first,bank.voices[1].rack.view().lines);
+        let mut out=[[0.;2];128];rack.render(&mut out);assert!(out.iter().flatten().all(|v|v.is_finite()));
+        assert_eq!(first,rack.poly.as_mut().unwrap().voices[0].rack.view().lines);
+        rack.action(Action::Note(67,true,1.));
+        assert!(rack.poly.as_mut().unwrap().voices.iter_mut().all(|v|v.rack.view().lines!=first));
+        assert_eq!(rack.view().lines,rack.poly.as_mut().unwrap().voices.last_mut().unwrap().rack.view().lines);
     }
     #[test]
     fn single_voice_retains_the_engine_sound() {

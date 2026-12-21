@@ -7,7 +7,7 @@ use egui_baseview::egui::{self, Color32, Sense, Stroke, Vec2};
 use nih_plug::prelude::{Param, ParamSetter};
 use std::time::Duration;
 
-const START_DEPTH: f32 = 0.25;
+const START_DEPTH: f32 = 1.0;
 const GLOW: Color32 = Color32::from_rgb(255, 191, 81);
 
 struct Source {
@@ -43,6 +43,8 @@ impl<'a> Routing<'a> {
             owner: egui::Id::new(("ultra-mod-drag", std::ptr::from_ref(controls) as usize)),
         }
     }
+
+    pub(crate) fn clear_instance(&self,ctx:&egui::Context){ctx.data_mut(|data|{data.remove::<Vec<PendingRoute>>(self.owner.with("pending"));data.remove::<Feedback>(self.owner.with("feedback"));});}
 
     pub(crate) fn source(&self, ui: &mut egui::Ui, source: usize) -> egui::Response {
         let enabled = self.setter.is_some() && ui.is_enabled();
@@ -207,6 +209,7 @@ impl<'a> Routing<'a> {
                 })
         {
             let (legacy, extended) = ModRoute::target_values(target);
+        let spectral=if target>=crate::ultra_params::SPECTRAL_TARGET_START {(target-crate::ultra_params::SPECTRAL_TARGET_START+1)as i32}else{0};if route.spectral_target.value()!=spectral{set(setter,&route.spectral_target,spectral);}
             if legacy != 0 {
                 set(setter, &route.target, legacy);
             } else {
@@ -215,6 +218,8 @@ impl<'a> Routing<'a> {
             set(setter, &route.amount, START_DEPTH);
             // Install the source last so the route only becomes active once configured.
             let (legacy_source, extended_source) = ModRoute::source_values(source);
+            let motion=source.saturating_sub(34) as i32;
+            if route.motion_source.value()!=motion {set(setter, &route.motion_source, motion);}
             if route.extended_source.value() != extended_source {
                 set(setter, &route.extended_source, extended_source);
             }
@@ -228,7 +233,7 @@ impl<'a> Routing<'a> {
                 expires: now + 10.,
             });
             format!(
-                "{} → {} · Row {:02} · +25%",
+                "{} → {} · Row {:02} · +100%",
                 SOURCE_LABELS[source],
                 TARGET_LABELS[target],
                 row + 1,

@@ -218,7 +218,7 @@ fn dragging_an_envelope_to_the_engine_output_adds_a_matrix_route() {
     let changes = h.changes();
     assert!(changes.contains(&(route.source.as_ptr(), route.source.preview_normalized(1))));
     assert!(changes.contains(&(route.target.as_ptr(), route.target.preview_normalized(7))));
-    assert!(changes.contains(&(route.amount.as_ptr(), route.amount.preview_normalized(0.25))));
+    assert!(changes.contains(&(route.amount.as_ptr(), route.amount.preview_normalized(1.0))));
     assert!(changes.iter().all(|(param, _)| [
         route.source.as_ptr(),
         route.target.as_ptr(),
@@ -233,7 +233,7 @@ fn dragging_an_envelope_to_the_engine_output_adds_a_matrix_route() {
     h.click(modulation);
     h.label("Envelope 1", |p| p.y > 790.);
     h.label("A Output", |p| p.y > 790.);
-    h.label("+25%", |p| p.y > 790.);
+    h.label("+100%", |p| p.y > 790.);
 
     let clear = h.label("Clear", |p| p.y > 790.);
     h.clear();
@@ -243,7 +243,7 @@ fn dragging_an_envelope_to_the_engine_output_adds_a_matrix_route() {
     assert!(h.changes().contains(&(route.target.as_ptr(), 0.)));
     assert!(h
         .changes()
-        .contains(&(route.amount.as_ptr(), route.amount.preview_normalized(0.))));
+        .contains(&(route.amount.as_ptr(), route.amount.preview_normalized(1.))));
 }
 
 #[test]
@@ -606,6 +606,25 @@ fn ultra_su3_switch_selects_blend_knob_and_edits_the_existing_engine() {
 }
 
 #[test]
+fn rack_connection_moves_feedback_pointer_and_disconnect_restores_base() {
+    use mirror_rack_modulation::ui::{set_display_routes, set_module};
+    let mut h = Harness::new();
+    let dial = egui::pos2(203., 237.);
+    set_module(&h.ctx, Some(1));
+    h.frame(Pos2::ZERO, None);
+    let initial = h.knob_tip(dial);
+    let base = h.c.oscillators[0].engine.feedback.value();
+    let offset = if base < 0.5 { 0.5 } else { -0.5 };
+    set_display_routes(&h.ctx, vec![(1, 2, offset)]);
+    h.frame(Pos2::ZERO, None);
+    assert!(initial.distance(h.knob_tip(dial)) > 10.);
+    set_display_routes(&h.ctx, vec![]);
+    h.frame(Pos2::ZERO, None);
+    assert_eq!(h.knob_tip(dial), initial);
+    assert!(h.changes().is_empty());
+}
+
+#[test]
 fn ultra_output_displays_live_level_and_edits_the_saved_base() {
     let mut h = Harness::new();
     let live = &h.d.engines[0].effective_output;
@@ -796,4 +815,82 @@ fn ultra_firmware_workspace_has_no_extra_control_overlay() {
         !overlay,
         "Ultra side controls must not cover the open firmware workspace"
     );
+}
+
+#[test]
+fn thermal_has_a_separate_type_and_all_nine_controls_are_accessible(){
+ let mut h=Harness::new();let filters=h.label("FILTERS",|p|p.x>1000.&&p.y<185.);h.click(filters);let b=h.label("FILTER B",|p|p.x>1000.&&p.y<230.);h.click(b);let mode=h.label("Low-pass",|p|p.x>1000.&&p.y<478.);h.click(mode);let thermal=h.label("Thermal",|p|p.x>1000.);h.clear();h.click(thermal);assert_eq!(h.changes(),vec![(h.c.filters[1].thermal_mode.as_ptr(),1.)]);
+ h.c.filters[1].thermal_mode=BoolParam::new("Thermal",true);h.frame(Pos2::ZERO,None);h.frame(Pos2::ZERO,None);let button=h.label("Thermal controls…",|_|true);h.click(button);for label in thermal_dsp::LABELS{h.label(label,|_|true);}h.label("Reset motion",|_|true);
+}
+
+#[test]
+fn gravity_is_separate_and_all_eight_controls_and_release_work(){
+ let mut h=Harness::new();let filters=h.label("FILTERS",|p|p.x>1000.&&p.y<185.);h.click(filters);let b=h.label("FILTER B",|p|p.x>1000.&&p.y<230.);h.click(b);let mode=h.label("Low-pass",|p|p.x>1000.&&p.y<478.);h.click(mode);let gravity=h.label("Gravity",|p|p.x>1000.);h.clear();h.click(gravity);assert_eq!(h.changes(),vec![(h.c.filters[1].gravity_mode.as_ptr(),1.)]);
+ h.c.filters[1].gravity_mode=BoolParam::new("Gravity",true);h.frame(Pos2::ZERO,None);h.frame(Pos2::ZERO,None);let button=h.label("Gravity controls…",|_|true);h.click(button);for label in gravity_dsp::LABELS{h.label(label,|_|true);}let release=h.label("Zero gravity / release field",|_|true);h.clear();h.click(release);assert_eq!(h.changes(),vec![(h.c.filters[1].gravity.gravity.as_ptr(),h.c.filters[1].gravity.gravity.preview_normalized(0.))]);
+}
+
+#[test]
+fn temporal_has_nine_controls_and_neutralize_changes_only_the_field(){
+ let mut h=Harness::new();let filters=h.label("FILTERS",|p|p.x>1000.&&p.y<185.);h.click(filters);let b=h.label("FILTER B",|p|p.x>1000.&&p.y<230.);h.click(b);let mode=h.label("Low-pass",|p|p.x>1000.&&p.y<478.);h.click(mode);let temporal=h.label("Temporal",|p|p.x>1000.);h.clear();h.click(temporal);assert_eq!(h.changes(),vec![(h.c.filters[1].temporal_mode.as_ptr(),1.)]);
+ h.c.filters[1].temporal_mode=BoolParam::new("Temporal",true);h.c.filters[1].surprise.meter.configure_schedule(48000.,[2560,2048,2048,2048]);h.frame(Pos2::ZERO,None);h.frame(Pos2::ZERO,None);let button=h.label("Temporal controls…",|_|true);h.click(button);for label in temporal_dsp::LABELS{h.label(label,|_|true);}h.label("Filter latency: 42.67 ms",|_|true);let neutralize=h.label("Neutralize / flatten time field",|_|true);h.clear();h.click(neutralize);assert_eq!(h.changes(),vec![(h.c.filters[1].temporal.dispersion.as_ptr(),h.c.filters[1].temporal.dispersion.preview_normalized(0.)),(h.c.filters[1].temporal.tide.as_ptr(),h.c.filters[1].temporal.tide.preview_normalized(0.))]);
+}
+
+#[test]
+fn every_spectral_panel_exposes_window_choices_with_host_gestures() {
+    for kind in 0..4 {
+        let mut h=Harness::new();
+        let filters=h.label("FILTERS",|p|p.x>1000.&&p.y<185.);h.click(filters);
+        let b=h.label("FILTER B",|p|p.x>1000.&&p.y<230.);h.click(b);
+        match kind {
+            0=>h.c.filters[1].surprise_mode=BoolParam::new("Surprise",true),
+            1=>h.c.filters[1].thermal_mode=BoolParam::new("Thermal",true),
+            2=>h.c.filters[1].gravity_mode=BoolParam::new("Gravity",true),
+            _=>h.c.filters[1].temporal_mode=BoolParam::new("Temporal",true),
+        }
+        h.frame(Pos2::ZERO,None);h.frame(Pos2::ZERO,None);
+        let button=h.label(["Surprise controls…","Thermal controls…","Gravity controls…","Temporal controls…"][kind],|_|true);h.click(button);
+        h.label("Analysis window",|_|true);
+        let combo=h.label("2048 samples",|_|true);h.click(combo);
+        h.label("1024 samples",|_|true);
+        let small=h.label("512 samples",|_|true);h.clear();h.click(small);
+        let p=match kind {0=>&h.c.filters[1].surprise.window,1=>&h.c.filters[1].thermal.window,2=>&h.c.filters[1].gravity.window,_=>&h.c.filters[1].temporal.window};
+        assert_eq!(h.changes(),vec![(p.as_ptr(),p.preview_normalized(0))]);
+        let events=h.host.0.lock().unwrap();assert_eq!(events.iter().map(|e|e.0).collect::<Vec<_>>(),vec![0,1,2]);
+    }
+}
+
+#[test]
+fn macro_and_seq_handles_create_independent_live_matrix_connections(){
+ let mut h=Harness::new();let at=h.label("MACROS",|p|p.y<200.);h.click(at);
+ h.drag_source(35,egui::pos2(203.,373.));h.accept_edits();h.clear();
+ assert_eq!(h.c.routes[0].source_index(),35);assert_eq!(h.c.routes[0].amount.value(),1.0);
+ let at=h.label("SEQ",|p|p.y<200.);h.click(at);h.drag_source(39,egui::pos2(203.,373.));h.accept_edits();
+ assert_eq!(h.c.routes[1].source_index(),39);assert_eq!(h.c.routes[1].amount.value(),1.0);
+ assert_eq!(h.c.routes[0].source_index(),35);
+}
+
+#[test]
+fn original_engraving_and_tape_stay_clear_of_live_labels() {
+    let h = Harness::new();
+    // These are the two lines in the 1440×980 Blender master.
+    let engraving = Rect::from_min_max(Pos2::new(578., 53.), Pos2::new(862., 76.));
+    let tape = Rect::from_min_max(Pos2::new(644., 77.), Pos2::new(796., 123.));
+    let mut checked = [false; 2];
+    for shape in &h.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let label = text.galley.text().trim();
+            if label.is_empty() {
+                continue;
+            }
+            // Only the drawn glyphs can cover the sticker. The line box includes blank leading.
+            let visible = text.visual_bounding_rect().intersect(shape.clip_rect);
+            if visible.is_positive() {
+                checked[0] |= label == "LAB";
+                checked[1] |= label == "MOTH";
+            }
+            assert!(!visible.intersects(engraving) && !visible.intersects(tape),
+                    "{label} covers the name or tape at {visible:?}");
+        }
+    }
+    assert!(checked.into_iter().all(|seen| seen), "missing knob labels beneath the sticker");
 }

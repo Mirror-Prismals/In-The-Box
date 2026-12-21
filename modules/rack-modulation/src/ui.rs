@@ -43,9 +43,9 @@ fn positions_id() -> Id {
     Id::new("mirror-rack-modulation-positions")
 }
 
-pub fn set_generations(ctx: &Context, generations: [u32; 5]) {
+pub fn set_generations<const N:usize>(ctx: &Context, generations: [u32; N]) {
     ctx.data_mut(|data| {
-        data.insert_temp(generations_id(), generations);
+        data.insert_temp(generations_id(), generations.to_vec());
         data.get_temp_mut_or_default::<Vec<(bool, usize, u32, Pos2)>>(positions_id())
             .clear();
     });
@@ -74,8 +74,8 @@ pub fn widget_position(ctx: &Context, source: bool, slot: usize, key: u32) -> Op
         .map(|p| p.3)
 }
 fn generation(ctx: &Context, slot: usize) -> u32 {
-    ctx.data(|data| data.get_temp::<[u32; 5]>(generations_id()))
-        .unwrap_or([0; 5])[slot]
+    ctx.data(|data| data.get_temp::<Vec<u32>>(generations_id()))
+        .and_then(|v|v.get(slot).copied()).unwrap_or(0)
 }
 pub fn module_replaced(ctx: &Context) {
     if let Some(slot) = ctx.data(|data| data.get_temp::<usize>(scope_id())) {
@@ -136,15 +136,61 @@ pub fn source(ui: &Ui, response: &Response, source: u32, label: &str) {
     }
 }
 
+type DisplayRoutes = std::sync::Arc<[(usize, u32, f32)]>;
+
+pub fn set_display_routes(ctx: &Context, routes: Vec<(usize, u32, f32)>) {
+    if !routes.is_empty() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    ctx.data_mut(|d| d.insert_temp(Id::new("rack-live-routes"), DisplayRoutes::from(routes)));
+}
+
+pub fn display_offset(ctx: &Context, target: u32) -> Option<f32> {
+    ctx.data(|d| {
+        let slot = d.get_temp::<usize>(scope_id())?;
+        let routes = d.get_temp::<DisplayRoutes>(Id::new("rack-live-routes"))?;
+        routes.iter().filter(|r| r.0 == slot && r.1 == target)
+            .map(|r| r.2).reduce(|a, b| (a + b).clamp(-4., 4.))
+    })
+}
+
+pub fn widget_target(ctx: &Context, response: &Response) -> Option<u32> {
+    ctx.data(|d| d.get_temp::<u32>(response.id.with("rack-target")))
+}
+
+pub fn widget_offset(ctx: &Context, response: &Response) -> Option<f32> {
+    let target = widget_target(ctx, response)?;
+    display_offset(ctx, target)
+}
+
 pub fn destination(ui: &Ui, response: &Response, target: u32) {
+    destination_with_local_routing(ui, response, target, false);
+}
+
+pub fn destination_with_local_routing(ui: &Ui, response: &Response, target: u32, allow_local: bool) {
     let Some(slot) = ui.ctx().data(|data| data.get_temp::<usize>(scope_id())) else {
         return;
     };
     remember(ui, response, false, slot, target);
+    ui.ctx().data_mut(|d| d.insert_temp(response.id.with("rack-target"), target));
+    if let Some(amount) = display_offset(ui.ctx(), target) {
+        // Signed excursion stays visible on compact targets such as a digital readout.
+        let rect = response.rect.shrink(2.);
+        let x = rect.center().x + amount.clamp(-1., 1.) * rect.width() * 0.5;
+        ui.painter().line_segment([egui::pos2(rect.center().x, rect.bottom()), egui::pos2(x, rect.bottom())],
+            Stroke::new(2., Color32::from_rgb(69, 245, 226)));
+    }
+    if response.enabled() {
+        let at=response.rect.right_top()+egui::vec2(-7.,7.);
+        let ink=ui.visuals().text_color().gamma_multiply(0.55);
+        ui.painter().text(at,egui::Align2::CENTER_CENTER,"✥",egui::FontId::proportional(10.),ink);
+        response.clone().on_hover_text("Modulation target · drag a source arrow here from this rack's modules.");
+    }
+
     let Some(drag) = ui.ctx().data(|data| data.get_temp::<Drag>(drag_id())) else {
         return;
     };
-    if slot == drag.slot || !response.enabled() {
+    if (slot == drag.slot && !allow_local) || !response.enabled() {
         return;
     }
     let over = response.contains_pointer();

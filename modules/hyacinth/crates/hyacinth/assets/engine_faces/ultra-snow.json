@@ -1,0 +1,46 @@
+{
+  "name": "snow",
+  "source": "Hyacinth Ultra.blend",
+  "source_sha256": "2730a2aa03066e33975d08be181791294a6ae023a16e721833bc34b2d6d601ed",
+  "structure_sha256": "a5534ea9bac46e52bb34891f9646a4aae6f60da35824b05b4f9eecbf4a37c747",
+  "geometry_and_cameras_unchanged": true,
+  "saved_scene_structure_verified": true,
+  "lighting_unchanged": true,
+  "roughness_and_coat_unchanged": true,
+  "blender": "5.0.1",
+  "paint_srgb": {
+    "chassis": [
+      91,
+      105,
+      118
+    ],
+    "panel": [
+      46,
+      57,
+      69
+    ],
+    "inlay": [
+      64,
+      79,
+      94
+    ],
+    "tape": [
+      152,
+      165,
+      176
+    ]
+  },
+  "finish": "coated satin metal",
+  "faceplate": {
+    "file": "ultra-snow.png",
+    "width": 2160,
+    "height": 1470,
+    "sha256": "d9c2a2a92a3ea60fc60ee8e058affe4fff00346904b8f64f5659d1230a1c9834"
+  },
+  "knob": {
+    "file": "ultra-knob-snow.png",
+    "width": 384,
+    "height": 384,
+    "sha256": "f5252eb0ca053c4544273e92e943b7c092c09b90934b1ac3abb2459da6cd8dfb"
+  }
+}

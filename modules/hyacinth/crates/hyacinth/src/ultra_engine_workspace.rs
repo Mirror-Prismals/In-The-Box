@@ -1,4 +1,4 @@
-//! Compact engine controls and rotating live fields for the Hyacinth Ultra faceplate.
+//! Compact engine controls and rotating live fields for the Original Hyacinth faceplate.
 use super::*;
 use crate::{ultra_controls::engine_target, ultra_editor::Destination, ultra_mod_drag::Routing};
 use egui_baseview::egui::{Align2, FontId, Rect, RichText};
@@ -8,6 +8,10 @@ const PANEL: Color32 = Color32::from_rgb(24, 19, 32);
 const EDGE: Color32 = Color32::from_rgb(91, 73, 110);
 const TEXT: Color32 = Color32::from_rgb(231, 216, 247);
 const DIM: Color32 = Color32::from_rgb(186, 167, 206);
+
+#[cfg(test)]
+#[path = "ultra_soda_pad_tests.rs"]
+mod soda_pad_tests;
 
 fn patch_for(c: &Controls, engine: Engine) -> Patch {
     let seed = c
@@ -41,6 +45,7 @@ fn pick_engine(
             });
     });
     if let Some(setter) = setter.filter(|_| next != engine as usize) {
+        release_soda_pad(state, c, Some(setter));
         release_note(state, d, Some(setter), engine);
         if state.hold {
             engine_action(state, d, Some(setter), engine, Action::Hold(false));
@@ -74,7 +79,7 @@ pub(crate) fn pick_voices(
 ) {
     let max = match engine {
         Engine::Percolation => 3,
-        Engine::Ubiquitin => 4,
+        Engine::Ubiquitin | Engine::Quadrature => 4,
         _ => 16,
     };
     let saved = c.voices.value().min(max);
@@ -131,21 +136,31 @@ pub(crate) fn draw_controls(
         SPECS[engine as usize]
     };
     let running = c.running.value();
+    let audio_input =
+        engine == Engine::Quadrature && c.engines.quadrature.audio_input.value() >= 0.5;
     let mut board_active = c.board.active(engine);
     ui.horizontal(|ui| {
         pick_engine(ui, state, board, c, d, setter, engine);
     });
     ui.horizontal_wrapped(|ui| {
         pick_voices(ui, c, engine, setter);
-        if let Some(setter) = setter {
+        if engine == Engine::Quadrature {
             if ui
-                .selectable_label(running, if running { "Rate: Free" } else { "Rate: MIDI" })
+                .selectable_label(audio_input, "Audio Input · L/R")
                 .clicked()
             {
-                setter.begin_set_parameter(&c.running);
-                setter.set_parameter(&c.running, !running);
-                setter.end_set_parameter(&c.running);
+                if let Some(setter) = setter {
+                    let p = &c.engines.quadrature.audio_input;
+                    setter.begin_set_parameter(p);
+                    setter.set_parameter(p, if audio_input { 0. } else { 1. });
+                    setter.end_set_parameter(p);
+                }
             }
+        }
+        if let Some(setter) = setter {
+            let before=if c.running.value(){0}else if c.rate_lock.value(){2}else{1};let mut mode=before;
+            egui::ComboBox::from_id_salt("rate-mode").selected_text(["Rate: Free","Rate: MIDI","Rate: Lock"][mode]).show_ui(ui,|ui|{for(i,label)in["Free","MIDI pitch","Lock · MIDI gate"].iter().enumerate(){ui.add_enabled_ui(!audio_input,|ui|{ui.selectable_value(&mut mode,i,*label);});}});
+            if mode!=before {for(p,v)in[(&c.running,mode==0),(&c.rate_lock,mode==2)]{setter.begin_set_parameter(p);setter.set_parameter(p,v);setter.end_set_parameter(p);}}
             crate::patchboard::header_button(ui, board, state, c, Some(setter), None);
             board_active = c.board.active(engine);
         } else {
@@ -207,11 +222,9 @@ pub(crate) fn draw_controls(
         }
     });
     ui.add_enabled_ui(setter.is_some(), |ui| {
-        if !memory {
-            factory_presets(ui, state, c, d, setter, engine, patch, &params, 250.);
-        }
+        factory_presets(ui, state, c, d, setter, engine, patch, &params, 250.);
     });
-    if running
+    if (running || c.rate_lock.value())
         && matches!(
             engine,
             Engine::Chain
@@ -220,13 +233,14 @@ pub(crate) fn draw_controls(
                 | Engine::Piano
                 | Engine::Contact
                 | Engine::Ubiquitin
+                | Engine::Quadrature
         )
     {
         let mut note = c.free_note.value();
         if ui
             .add_enabled(
                 setter.is_some(),
-                egui::Slider::new(&mut note, 12..=108).text("Free note"),
+                egui::Slider::new(&mut note, 12..=108).text(if c.rate_lock.value(){"Fixed note"}else{"Free note"}),
             )
             .changed()
         {
@@ -238,6 +252,7 @@ pub(crate) fn draw_controls(
         }
     }
 
+    state.activity.refresh(ui, c, d, engine, patch, running);
     ui.add_space(10.);
     let cols = match params.len() {
         0..=9 => 3,
@@ -254,7 +269,7 @@ pub(crate) fn draw_controls(
         .min(116.)
         .min(available_per_row - label_height);
     let height = knob_size + label_height;
-    let texture = crate::ui::ultra_ceramic_knob(ui.ctx());
+    let texture = faces::ultra_knob(ui.ctx(), engine);
     ui.push_id(("engine-knobs", engine as usize), |ui| {
         ui.spacing_mut().item_spacing.y = row_gap;
         for start in (0..params.len()).step_by(cols) {
@@ -336,6 +351,7 @@ fn draw_knob(
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
         Color32::WHITE,
     );
+    state.activity.draw(ui, i + usize::from(engine == Engine::Memory), center, size * 0.42);
     let normalized =
         crate::ui::draw_knob_pointer(p, center, scale, base, live, response.dragged() || changed);
     let describe = |n| {
@@ -377,7 +393,7 @@ fn draw_knob(
 fn centered_label(p: &egui::Painter, at: Pos2, label: &str, width: f32, color: Color32) {
     let font = FontId::proportional(11.5);
     let galley = p.layout_no_wrap(label.to_owned(), font.clone(), color);
-    let size = font.size * ((width - 6.) / galley.size().x.max(1.)).clamp(0.65, 1.);
+    let size = font.size * ((width - 6.) / galley.size().x.max(1.)).clamp(0.25, 1.);
     p.text(
         at,
         Align2::CENTER_CENTER,
@@ -385,6 +401,77 @@ fn centered_label(p: &egui::Painter, at: Pos2, label: &str, width: f32, color: C
         FontId::proportional(size),
         color,
     );
+}
+
+pub(crate) fn release_soda_pad(state: &mut State, c: &Controls, setter: Option<&ParamSetter>) {
+    if let Some(gate) = state.soda_pad_gate.take() {
+        let params = c.engines.floats(Engine::Soda);
+        set(params[13], gate, setter);
+        if state.engine == Engine::Soda as usize {
+            state.values[13] = Some(gate);
+        }
+    }
+}
+
+fn soda_pad(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    c: &Controls,
+    setter: Option<&ParamSetter>,
+    visual: Rect,
+    patch: Patch,
+) {
+    let rect = visual.shrink2(Vec2::new(8., 25.));
+    let response = ui.interact(
+        rect,
+        ui.id().with("soda-pressure-pad"),
+        if setter.is_some() {
+            Sense::drag()
+        } else {
+            Sense::hover()
+        },
+    );
+    let params = c.engines.floats(Engine::Soda);
+    if response.is_pointer_button_down_on() && setter.is_some() {
+        if state.soda_pad_gate.is_none() {
+            state.soda_pad_gate = Some(params[13].value());
+            change(state, &params, 13, 1., setter);
+        }
+        if let Some(pos) = response.interact_pointer_pos() {
+            let x = ((pos.x - rect.left()) / rect.width()).clamp(0., 1.);
+            let y = ((pos.y - rect.top()) / rect.height()).clamp(0., 1.);
+            change(
+                state,
+                &params,
+                0,
+                0.5 * (x * (2001f32).ln()).exp_m1(),
+                setter,
+            );
+            change(state, &params, 1, 140. * (1. - y), setter);
+        }
+    } else {
+        release_soda_pad(state, c, setter);
+    }
+    // Show the existing rate/pressure mapping over the center artwork. The
+    // temporary Hold gate is restored on release, lane change, or panel hide.
+    let rate = state.values[0].unwrap_or(patch.values[0] as f32).max(0.);
+    let pressure = state.values[1].unwrap_or(patch.values[1] as f32);
+    let x = ((2. * rate + 1.).ln() / 2001f32.ln()).clamp(0., 1.);
+    let y = (1. - pressure / 140.).clamp(0., 1.);
+    let at = rect.min + Vec2::new(x * rect.width(), y * rect.height());
+    let ink =
+        Color32::from_rgba_unmultiplied(255, 237, 214, if response.hovered() { 220 } else { 115 });
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.line_segment(
+        [Pos2::new(at.x - 8., at.y), Pos2::new(at.x + 8., at.y)],
+        Stroke::new(1., ink),
+    );
+    painter.line_segment(
+        [Pos2::new(at.x, at.y - 8.), Pos2::new(at.x, at.y + 8.)],
+        Stroke::new(1., ink),
+    );
+    painter.circle_stroke(at, 4., Stroke::new(1., ink));
+    response.on_hover_text("Pressure pad: left/right changes the pressure cycle; up/down changes pressure swing. Use Rate: Free for the manual cycle. Release returns to the Hold setting.");
 }
 
 pub(crate) fn draw_visual(
@@ -426,6 +513,9 @@ pub(crate) fn draw_visual(
         egui::StrokeKind::Inside,
     );
     let visual = frame.shrink(12.);
+    if engine != Engine::Soda {
+        release_soda_pad(state, c, setter);
+    }
     if engine == Engine::Memory {
         let at = |x: f32, y: f32| {
             visual.min
@@ -442,6 +532,18 @@ pub(crate) fn draw_visual(
             FontId::proportional(12.),
             DIM,
         );
+    } else if faces::draw_center(
+        &painter,
+        visual,
+        engine,
+        &state.view,
+        &mut state.face_art,
+        ui.ctx(),
+        patch,
+    ) {
+        if engine == Engine::Soda {
+            soda_pad(ui, state, c, setter, visual, patch);
+        }
     } else if engine_visuals::primary_2d(engine) {
         engine_visuals::draw_primary(&painter, visual, engine, &state.view);
     } else {

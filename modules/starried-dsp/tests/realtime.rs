@@ -33,6 +33,11 @@ fn realtime_render_rebuild_and_reset_do_not_allocate() {
     TRACK.with(|t| t.set(true));
     for i in 0..12000 {
         if i == 3000 {
+            p.set_parameter(SEnabled,1.);
+            p.set_parameter(SSelected,1.);
+            p.set_parameter(SMode,1.);
+            p.set_parameter(SLength1,0.8);
+            p.set_parameter(SRightDelay,0.6);
             p.set_parameter(QSpace, 0.8);
             p.set_parameter(CSize, 0.9);
             p.set_parameter(TSize, 0.1);

@@ -8,6 +8,8 @@ mod ultra;
 mod ultra_editor_size;
 mod ultra_factory;
 mod ultra_filters;
+pub use ultra_filters::{StereoFilter, FilterConfig};
+pub use ultra_modulation::{EnvelopeConfig, LfoConfig, Modulator};
 mod ultra_modulation;
 mod ultra_params;
 mod ultra_preset_ui;
@@ -450,6 +452,14 @@ fn restore_transform_defaults(state: &mut PluginState, key: impl Fn(&str) -> Str
 
 /// Fill in transform controls missing from older Ultra host or rack state.
 pub fn restore_ultra_transform_defaults(state: &mut PluginState, rack_prefix: &str) {
+    for index in 1..=4 {
+        if state.params.contains_key(&format!("{rack_prefix}lfo_retrigger_{index}")) {
+            state.params.entry(format!("{rack_prefix}lfo_phase_{index}")).or_insert(ParamValue::F32(0.));
+        }
+    }
+
+    surprise_controls::restore_window_defaults(state,rack_prefix);
+    for filter in 1..=2 {state.params.entry(format!("{rack_prefix}filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));}
     for bank in 1..=3 {
         restore_transform_defaults(state, |id| format!("{rack_prefix}engine_{id}_{bank}"));
     }
@@ -1203,12 +1213,12 @@ impl Default for InterferenceFeedback {
 
 impl Plugin for InterferenceFeedback {
     const NAME: &'static str = if cfg!(feature = "midi-instrument") {
-        "Color Distortion (midi)"
+        "Color Distortion Original (midi)"
     } else {
-        "Color Distortion (audio)"
+        "Color Distortion Original (audio)"
     };
     const VENDOR: &'static str = "Mira";
-    const URL: &'static str = "https://github.com/pp-pp-pp-pp/MCRG-Quantum-Color-Space";
+    const URL: &'static str = "https://github.com/Mirror-Prismals/Color-Distortion-Original";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = if cfg!(feature = "midi-instrument") {
@@ -1484,7 +1494,7 @@ pub fn preview_editor() {
     let display = plugin.display.clone();
     egui_baseview::EguiWindow::open_blocking(
         WindowOpenOptions {
-            title: "Color Distortion Ultra — Editor Preview".into(),
+            title: "Color Distortion Original — Editor Preview".into(),
             size: Size::new(1440.0, 980.0),
             scale: WindowScalePolicy::SystemScaleFactor,
         },

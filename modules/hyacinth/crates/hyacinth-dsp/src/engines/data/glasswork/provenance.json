@@ -1,0 +1,128 @@
+{
+  "source_sha256": "d5886f4cd5f51395630cc91f860e758b84649270b561937a17393bd8068a77c5",
+  "rate": 48000,
+  "block": 480,
+  "tick": 48,
+  "materials": [
+    "Soda lime",
+    "Borosilicate",
+    "Fused silica",
+    "Lead glass"
+  ],
+  "shapes": [
+    "Pane",
+    "Tile",
+    "Shard",
+    "Slab"
+  ],
+  "rooms": [
+    "Open air",
+    "Studio",
+    "Hall"
+  ],
+  "cases": [
+    {
+      "name": "default",
+      "material": "Soda lime",
+      "shape_a": "Pane",
+      "shape_b": "Shard",
+      "room": "Studio",
+      "overrides": {},
+      "total": 278
+    },
+    {
+      "name": "hairline",
+      "material": "Borosilicate",
+      "shape_a": "Tile",
+      "shape_b": "Pane",
+      "room": "Open air",
+      "overrides": {
+        "load": 0.65,
+        "rate": 1.4,
+        "depth": 0.17,
+        "regen": 0.8,
+        "branch": 0.32,
+        "sweep": 0.1,
+        "ring": 0.77,
+        "crack": 0.72
+      },
+      "total": 46
+    },
+    {
+      "name": "chain",
+      "material": "Soda lime",
+      "shape_a": "Pane",
+      "shape_b": "Shard",
+      "room": "Studio",
+      "overrides": {
+        "load": 0.88,
+        "rate": 11.0,
+        "depth": 0.4,
+        "regen": 2.6,
+        "branch": 0.87,
+        "sweep": 0.38,
+        "ring": 0.6,
+        "crack": 0.9
+      },
+      "total": 646
+    },
+    {
+      "name": "motor",
+      "material": "Fused silica",
+      "shape_a": "Shard",
+      "shape_b": "Tile",
+      "room": "Hall",
+      "overrides": {
+        "load": 0.61,
+        "rate": 118.0,
+        "depth": 0.48,
+        "regen": 3.8,
+        "branch": 0.52,
+        "sweep": 0.24,
+        "ring": 0.72,
+        "crack": 0.72
+      },
+      "total": 497
+    },
+    {
+      "name": "white",
+      "material": "Lead glass",
+      "shape_a": "Slab",
+      "shape_b": "Pane",
+      "room": "Studio",
+      "overrides": {
+        "load": 1.12,
+        "rate": 53.0,
+        "depth": 0.27,
+        "regen": 7.5,
+        "branch": 0.92,
+        "sweep": 0.74,
+        "ring": 0.28,
+        "crack": 1.0
+      },
+      "total": 1830
+    },
+    {
+      "name": "collapse",
+      "material": "Soda lime",
+      "shape_a": "Pane",
+      "shape_b": "Pane",
+      "room": "Open air",
+      "overrides": {
+        "load": 1.3,
+        "rate": 4.0,
+        "depth": 0.44,
+        "regen": 0.0,
+        "branch": 1.0,
+        "sweep": 0.32,
+        "ring": 0.75,
+        "crack": 1.0
+      },
+      "total": 270
+    }
+  ],
+  "coefficients": {
+    "plates.z": "05da764e7747979a62330d8bc5a170a8baad4061b281b0e1928da38a3815e440",
+    "rooms.bin": "7b8ec1532320e1aedaf9d13d0b3012e0e8e4d56e78e240034cac82cbf3c6202a"
+  }
+}

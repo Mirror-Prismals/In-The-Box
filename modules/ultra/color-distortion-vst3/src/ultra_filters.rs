@@ -18,6 +18,7 @@ pub struct FilterConfig {
     pub cutoff: f32,
     /// 0..1, mapped to Q = 0.5..20 or comb feedback = 0.35..0.95.
     pub resonance: f32,
+    pub prediction: surprise_dsp::Settings,
 }
 
 impl Default for FilterConfig {
@@ -27,6 +28,7 @@ impl Default for FilterConfig {
             mode: 0,
             cutoff: 1000.0,
             resonance: 0.0,
+            prediction: Default::default(),
         }
     }
 }
@@ -165,7 +167,7 @@ impl Default for FilterState {
     }
 }
 
-struct StereoFilter {
+pub struct StereoFilter {
     sample_rate: f32,
     state: FilterState,
     comb: CombDelay,
@@ -174,7 +176,7 @@ struct StereoFilter {
 }
 
 impl StereoFilter {
-    fn new(sample_rate: f32) -> Self {
+    pub fn new(sample_rate: f32) -> Self {
         let sample_rate = finite(sample_rate, 48000.0, 8000.0, 768000.0);
         Self {
             sample_rate,
@@ -185,7 +187,7 @@ impl StereoFilter {
         }
     }
 
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.state = FilterState::default();
         self.comb.clear();
     }
@@ -195,7 +197,7 @@ impl StereoFilter {
         self.comb.copy_from(&source.comb);
     }
 
-    fn process(&mut self, input: [f32; 2], config: FilterConfig) -> [f32; 2] {
+    pub fn process(&mut self, input: [f32; 2], config: FilterConfig) -> [f32; 2] {
         let state = &mut self.state;
         let mode = usize::from(config.mode).min(COMB);
         let target_comb = f32::from(mode == COMB);
@@ -385,12 +387,18 @@ pub struct FilterRack<const N: usize = 3> {
     topology: Option<Topology<N>>,
     blend: f32,
     step: f32,
+    prediction: surprise_dsp::Rack,
+    predictive:bool,
 }
 
 impl<const N: usize> FilterRack<N> {
-    pub fn new(sample_rate: f32) -> Self {
+    pub fn new(sample_rate:f32)->Self{Self::with_meters(sample_rate,true,std::array::from_fn(|_|std::sync::Arc::new(surprise_dsp::MeterBus::default())))}
+    pub fn with_meters(sample_rate:f32,offline:bool,meters:[std::sync::Arc<surprise_dsp::MeterBus>;2])->Self{Self::with_configuration(sample_rate,offline,surprise_dsp::HOP,meters)}
+    pub fn with_configuration(sample_rate:f32,offline:bool,maximum_block:usize,meters:[std::sync::Arc<surprise_dsp::MeterBus>;2])->Self{
         let sample_rate = finite(sample_rate, 48000.0, 8000.0, 768000.0);
         Self {
+            prediction:surprise_dsp::Rack::with_maximum_block(sample_rate as f64,offline,maximum_block,meters),
+            predictive:false,
             active: FilterPair::new(sample_rate),
             previous: FilterPair::new(sample_rate),
             previous_topology: None,
@@ -399,7 +407,10 @@ impl<const N: usize> FilterRack<N> {
             step: 1.0 / (sample_rate * 0.020),
         }
     }
+    pub fn latency_samples_with_windows(&self,kinds:[Option<surprise_dsp::Kind>;2],windows:[surprise_dsp::Window;2],order:u8)->usize{self.prediction.latency_samples_with_windows(kinds,windows,order)}
+    pub fn latency_samples(&self,kinds:[Option<surprise_dsp::Kind>;2],order:u8)->usize{self.prediction.latency_samples(kinds,order)}
     pub fn reset(&mut self) {
+        self.prediction.clear();self.predictive=false;
         self.active.reset();
         self.previous.reset();
         self.topology = None;
@@ -407,6 +418,7 @@ impl<const N: usize> FilterRack<N> {
         self.blend = 1.0;
     }
 
+    pub fn reset_prediction(&mut self){self.prediction.clear();}
     /// Most recent parameter targets used to update the active filters' coefficients.
     pub(crate) fn parameter_targets(&self) -> [f32; 4] {
         let [a, b] = &self.active.filters;
@@ -427,6 +439,9 @@ impl<const N: usize> FilterRack<N> {
         order: u8,
         config: [FilterConfig; 2],
     ) -> [f32; 2] {
+        let selected=config.map(|c|c.mode==5||c.mode==6||c.mode==7||c.mode==8);
+        if selected.iter().any(|s|*s){self.predictive=true;let settings=config.map(|c|{let mut p=c.prediction;if !c.enabled{p.bypass();}p});let filters=&mut self.active.filters;return self.prediction.frame(signals,routes,order,selected,settings,|i,x|filters[i].process(x,config[i]));}
+        if self.predictive{self.active.reset();self.previous.reset();self.topology=None;self.previous_topology=None;self.prediction.clear();self.predictive=false;}
         let requested = Topology::new(routes, order);
         if self.topology.is_none() {
             self.topology = Some(requested);
@@ -462,6 +477,7 @@ mod tests {
             mode,
             cutoff,
             resonance: 0.0,
+            prediction:Default::default(),
         }
     }
     fn rms(mode: u8, frequency: f32) -> f32 {
@@ -637,12 +653,14 @@ mod tests {
                         mode: ((n / 499) % 5) as u8,
                         cutoff: if high { sample_rate * 0.45 } else { 10.0 },
                         resonance: 1.0,
+                        prediction: Default::default(),
                     },
                     FilterConfig {
                         enabled: true,
                         mode: ((n / 701) % 5) as u8,
                         cutoff: 1100.0,
                         resonance: 1.0,
+                        prediction: Default::default(),
                     },
                 ];
                 let x = ((n as f32) * 0.33).sin() * 0.03;

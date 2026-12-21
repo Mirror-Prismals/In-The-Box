@@ -1,0 +1,150 @@
+{
+  "source_sha256": "1c0fd633d1d854274dfc375e42e30c5b3a66f26abf3f4d57799d5deb0101b87e",
+  "rate": 48000,
+  "block": 480,
+  "cases": [
+    {
+      "name": "default",
+      "liquid_a": "Water",
+      "liquid_b": "Water",
+      "listener": "Hydrophone",
+      "overrides": {},
+      "births": 0,
+      "splits": 0,
+      "merges": 0,
+      "collapses": 0
+    },
+    {
+      "name": "pearl",
+      "liquid_a": "Water",
+      "liquid_b": "Water",
+      "listener": "Hydrophone",
+      "overrides": {
+        "rate": 2.6,
+        "depth": 61.0,
+        "bias": 55.0,
+        "flow": 4.6,
+        "radius": 3.1,
+        "spread": 0.85,
+        "coupling": 0.22,
+        "cavities": 0.36,
+        "turbulence": 0.33,
+        "gas": 0.4
+      },
+      "births": 3,
+      "splits": 1,
+      "merges": 0,
+      "collapses": 0
+    },
+    {
+      "name": "jet",
+      "liquid_a": "Seawater",
+      "liquid_b": "Glycerol mix",
+      "listener": "Hydrophone",
+      "overrides": {
+        "rate": 164.0,
+        "depth": 56.0,
+        "bias": 100.0,
+        "flow": 5.0,
+        "radius": 8.5,
+        "spread": 0.36,
+        "coupling": 0.66,
+        "cavities": 0.3,
+        "turbulence": 0.17,
+        "gas": 0.83
+      },
+      "births": 0,
+      "splits": 0,
+      "merges": 0,
+      "collapses": 130
+    },
+    {
+      "name": "cavitation",
+      "liquid_a": "Water",
+      "liquid_b": "Water",
+      "listener": "Hydrophone",
+      "overrides": {
+        "rate": 43.0,
+        "depth": 102.0,
+        "bias": 71.0,
+        "flow": 12.0,
+        "radius": 3.6,
+        "spread": 0.9,
+        "coupling": 0.76,
+        "cavities": 0.95,
+        "turbulence": 0.78,
+        "gas": 0.45
+      },
+      "births": 5,
+      "splits": 5,
+      "merges": 0,
+      "collapses": 1205
+    },
+    {
+      "name": "submarine",
+      "liquid_a": "Silicone oil",
+      "liquid_b": "Water",
+      "listener": "Surface",
+      "overrides": {
+        "rate": 85.0,
+        "depth": 62.0,
+        "bias": 123.0,
+        "flow": 3.7,
+        "radius": 15.0,
+        "spread": 0.4,
+        "coupling": 0.79,
+        "cavities": 0.18,
+        "turbulence": 0.25,
+        "gas": 0.95
+      },
+      "births": 0,
+      "splits": 0,
+      "merges": 0,
+      "collapses": 0
+    },
+    {
+      "name": "chorus",
+      "liquid_a": "Water",
+      "liquid_b": "Seawater",
+      "listener": "Surface",
+      "overrides": {
+        "rate": 285.0,
+        "depth": 87.0,
+        "bias": 83.0,
+        "flow": 8.0,
+        "radius": 5.2,
+        "spread": 0.71,
+        "coupling": 0.9,
+        "cavities": 0.7,
+        "turbulence": 0.45,
+        "gas": 0.65
+      },
+      "births": 12,
+      "splits": 1,
+      "merges": 0,
+      "collapses": 1640
+    },
+    {
+      "name": "boil",
+      "liquid_a": "Water",
+      "liquid_b": "Water",
+      "listener": "Hydrophone",
+      "overrides": {
+        "rate": 0.0,
+        "depth": 0.0,
+        "bias": 42.0,
+        "flow": 15.0,
+        "radius": 5.8,
+        "spread": 0.89,
+        "coupling": 0.85,
+        "cavities": 1.0,
+        "turbulence": 1.0,
+        "gas": 0.38
+      },
+      "births": 4,
+      "splits": 0,
+      "merges": 0,
+      "collapses": 0
+    }
+  ]
+}

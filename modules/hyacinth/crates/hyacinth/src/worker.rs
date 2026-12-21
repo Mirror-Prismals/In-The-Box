@@ -14,6 +14,7 @@ use std::sync::{
 use std::thread::JoinHandle;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Settings {
+    pub rate_lock: bool,
     pub engine: Engine,
     pub voices: usize,
     pub voice_amp: Option<VoiceAmpConfig>,
@@ -137,13 +138,17 @@ pub enum Command {
     TimedBoard(Action, u64),
     BoardPedal(bool, u64),
     TimedReset(u64),
+    RecreateAt(u64),
     Slot(usize, Action),
 }
 pub type AudioFrame = (u64, u64, [f32; 2]);
 
 pub struct Bus {
+    pub sample_rate: f64,
+    pub(crate) learning_requests: ArrayQueue<std::sync::mpsc::SyncSender<hyacinth_dsp::engines::LearningSnapshot>>,
     pub commands: ArrayQueue<Command>,
     pub audio: ArrayQueue<AudioFrame>,
+    pub input: ArrayQueue<(u64,[f32;2])>,
     pub view: Mutex<(Engine, View)>,
     parameter_view: [AtomicU64; PARAMS],
     parameter_mask: AtomicU64,
@@ -158,8 +163,11 @@ pub struct Bus {
 impl Bus {
     pub fn new(prefill: usize) -> Self {
         Self {
+            sample_rate: 48000.,
+            learning_requests: ArrayQueue::new(1),
             commands: ArrayQueue::new(256),
             audio: ArrayQueue::new(prefill + 128),
+            input: ArrayQueue::new((prefill+256).max(4096)),
             view: Mutex::new((Engine::Memory, View::default())),
             parameter_view: std::array::from_fn(|_| AtomicU64::new(0)),
             parameter_mask: AtomicU64::new(0),
@@ -226,6 +234,7 @@ enum ScheduledEvent {
     Modulate(EngineParameterModulation),
     Action(Destination, Action),
     Reset,
+    Recreate,
 }
 
 #[derive(Default)]
@@ -274,7 +283,7 @@ impl EngineSettings {
     }
 }
 
-struct BoardAudio {
+pub(crate) struct BoardAudio {
     renderer: GraphRenderer,
     front: Engine,
     engaged: bool,
@@ -297,6 +306,7 @@ impl BoardAudio {
         self.renderer.set_voice_limits(s.voices, s.front_voice_limit());
         self.renderer.set_running(true);
         self.renderer.set_midi_mode(!s.running);
+        self.renderer.set_rate_lock(s.rate_lock,s.free_note.unwrap_or(60));
         if self.front != s.engine {
             return;
         }
@@ -331,7 +341,7 @@ impl Worker {
         Self::spawn(sr, store, true, offline, latency)
     }
     fn spawn(sr: f64, store: BoardStore, clocked: bool, offline: bool, prefill: usize) -> Self {
-        let bus = Arc::new(Bus::new(prefill));
+        let bus = Arc::new(Bus {sample_rate: sr, ..Bus::new(prefill)});
         bus.realtime.store(!offline, Ordering::Relaxed);
         let b = bus.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
@@ -345,10 +355,16 @@ impl Worker {
                 let mut ticks = 0;
                 let mut pending: Vec<(u64, ScheduledEvent)> = Vec::with_capacity(256);
                 let mut render_position = 0u64;
+                let mut pending_input:Option<(u64,[f32;2])>=None;
                 let mut active: Option<BoardAudio> = None;
                 let mut revision = u64::MAX;
                 let mut settings = EngineSettings::default();
                 while !b.stop.load(Ordering::Relaxed) {
+                    if let Some(reply) = b.learning_requests.pop() {
+                        if rack.engine == Engine::Learning {
+                            if let Some(snapshot) = rack.learning_snapshot() { let _ = reply.try_send(snapshot); }
+                        }
+                    }
                     let realtime = b.realtime.load(Ordering::Relaxed);
                     rack.set_omni_realtime(realtime);
                     let changed = store.revision();
@@ -388,6 +404,7 @@ impl Worker {
                         if let Some(s) = settings.applied {
                             board.renderer.set_voice_limits(s.voices, s.front_voice_limit());
                             board.renderer.set_midi_mode(!s.running);
+                            board.renderer.set_rate_lock(s.rate_lock,s.free_note.unwrap_or(60));
                         }
                     }
                     // Input events are published before the rack advances its render clock.
@@ -438,6 +455,7 @@ impl Worker {
                                 relative(offset),
                                 ScheduledEvent::Action(Destination::AllSlots, a),
                             )),
+                            Command::RecreateAt(offset)=>{pending.push((relative(offset),ScheduledEvent::Recreate));}
                             Command::TimedReset(offset) => {
                                 pending.push((relative(offset), ScheduledEvent::Reset));
                             }
@@ -465,6 +483,11 @@ impl Worker {
                                     }
                                     ScheduledEvent::Modulate(modulation) => {
                                         settings.modulate(modulation, &mut rack, &mut active, &mut epoch);
+                                        continue;
+                                    }
+                                    ScheduledEvent::Recreate => {
+                                        rack=Rack::new(sr);rack.set_omni_realtime(realtime);
+                                        active=None;revision=u64::MAX;settings=EngineSettings::default();
                                         continue;
                                     }
                                     ScheduledEvent::Reset => {
@@ -509,11 +532,12 @@ impl Worker {
                                 .min((count - start) as u64)
                                 as usize;
                             let part = &mut block[start..start + len];
-                            if let Some(board) = active.as_mut().filter(|v| v.front == rack.engine)
-                            {
-                                board.renderer.render(part);
-                            } else {
-                                rack.render(part);
+                            for (i,dst) in part.iter_mut().enumerate() {
+                                let at=render_position+i as u64;
+                                let input=loop {match pending_input.take().or_else(||b.input.pop()){Some((index,x)) if index==at=>break x,Some((index,_)) if index<at=>continue,Some(future)=>{pending_input=Some(future);break [0.;2]},None=>break [0.;2]}};
+                                if let Some(board)=active.as_mut().filter(|v|v.front==rack.engine){
+                                    board.renderer.set_audio_input(input);board.renderer.render(std::slice::from_mut(dst));
+                                }else{rack.set_audio_input(input);rack.render(std::slice::from_mut(dst));}
                             }
                             for event in &mut pending {
                                 event.0 = event.0.saturating_sub(len as u64);
@@ -570,7 +594,7 @@ impl Worker {
         }
     }
 }
-fn configure(
+pub(crate) fn configure(
     rack: &mut Rack,
     active: &mut Option<BoardAudio>,
     settings: &mut Option<Settings>,
@@ -596,6 +620,7 @@ fn configure(
     }
     rack.set_voice_limit(s.front_voice_limit());
     rack.set_midi_mode(!s.running);
+    rack.set_rate_lock(s.rate_lock,s.free_note.unwrap_or(60));
     rack.configure(s.engine, s.patch, true);
     rack.set_voice_amp(s.voice_amp);
     rack.material.configure(Params {
@@ -618,6 +643,7 @@ fn configure(
                 | Engine::Contact
                 | Engine::Percolation
                 | Engine::Ubiquitin
+                | Engine::Quadrature
         )
     {
         if let Some(note) = if s.engine == Engine::Percolation {
@@ -671,6 +697,7 @@ mod amplitude_tests {
     fn timing_only_envelopes_preserve_native_voice_selection() {
         use hyacinth_dsp::engines::amp_envelope::EnvelopeConfig;
         let mut settings = Settings {
+            rate_lock: false,
             engine: Engine::Piano, voices: 0, voice_amp: None,
             free_note: Some(60), patch: Patch::new(Engine::Piano), running: false,
             material: Params::default(), epoch: 0, rhythm: [0; 16],
@@ -702,6 +729,7 @@ mod amplitude_tests {
         let engine = Engine::Percolation;
         let parameter = graph::specs(engine as usize).iter().position(|s| s.key == "volume").unwrap();
         let mut settings = Settings {
+            rate_lock: false,
             engine, voices: 3, voice_amp: None, free_note: Some(60),
             patch: Patch::new(engine), running: false,
             material: Params::default(), epoch: 0, rhythm: [0; 16],

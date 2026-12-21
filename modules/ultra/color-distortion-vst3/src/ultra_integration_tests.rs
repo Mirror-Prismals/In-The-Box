@@ -294,6 +294,7 @@ fn automation_ids_and_parameter_storage_are_independent_for_all_three_banks() {
 fn audio_midi_and_reset_paths_do_not_allocate() {
     let c = controls(SynthesisMode::Su3, 2, true);
     let mut plugin = ColorDistortionUltra {
+        prediction_clock: Default::default(),
         controls: Arc::new(c),
         display: Arc::new(UltraDisplay::default()),
         runtime: Box::new(Runtime::new(

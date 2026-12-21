@@ -1,7 +1,7 @@
 use super::{choices, toggle, Destination, ACCENT};
 use crate::{
     knob_interaction::{self, KnobState},
-    ui::{draw_knob_pointer, ultra_ceramic_knob},
+    ui::draw_knob_pointer,
     ultra_controls::{
         HyacinthUltraControls, FILTER_LABELS, FILTER_TARGET_START, LFO_RATE_TARGET_START,
         LFO_SHAPES,
@@ -26,6 +26,8 @@ enum Section {
     Envelopes,
     Lfos,
     Filters,
+    Macros,
+    Seq,
 }
 
 #[derive(Default)]
@@ -43,18 +45,30 @@ impl RightBank {
         controls: &HyacinthUltraControls,
         setter: Option<&ParamSetter<'_>>,
         routing: &Routing<'_>,
+        engine: hyacinth_dsp::engines::Engine,
     ) {
+        let texture = crate::engine_ui::faces::ultra_knob(ui.ctx(), engine);
         ui.spacing_mut().item_spacing = Vec2::new(9., 6.);
         ui.horizontal(|ui| {
             for (section, title) in [
                 (Section::Envelopes, "Envelopes"),
                 (Section::Lfos, "LFOs"),
                 (Section::Filters, "Filters"),
+                (Section::Macros, "Macros"),
+                (Section::Seq, "Seq"),
             ] {
                 ui.selectable_value(&mut self.section, section, title);
             }
         });
         ui.add_space(6.);
+        if matches!(self.section,Section::Macros|Section::Seq) {
+            if self.section==Section::Macros {
+                for row in 0..2 {ui.columns(2,|columns|{for col in 0..2 {let i=row*2+col;rotary(&mut columns[col],&controls.motion.macros[i].value,&format!("Macro {}",i+1),setter,&texture);routing.source(&mut columns[col],9+i);}});}
+                ui.small("Drag a source handle to several knobs; set each connection's Depth in Modulation.");
+            }
+            else { surprise_controls::motion::sequences(ui,&controls.motion,setter,|ui,i|{routing.source(ui,9+i);}); }
+            return;
+        }
         if select_source(
             ui,
             &mut self.envelope,
@@ -76,6 +90,7 @@ impl RightBank {
             self.section = Section::Lfos;
         }
         match self.section {
+            Section::Macros|Section::Seq => unreachable!(),
             Section::Envelopes => {
                 let env = &controls.envelopes[self.envelope];
                 envelope_plot(
@@ -85,31 +100,33 @@ impl RightBank {
                     env.sustain.value(),
                     env.release.value(),
                 );
-                knobs(ui, [(&env.attack, "Attack"), (&env.decay, "Decay")], setter);
+                knobs(ui, [(&env.attack, "Attack"), (&env.decay, "Decay")], setter, &texture);
                 knobs(
                     ui,
                     [(&env.sustain, "Sustain"), (&env.release, "Release")],
                     setter,
+                    &texture,
                 );
             }
             Section::Lfos => {
                 let lfo = &controls.lfos[self.lfo];
                 choices(ui, "Waveform", &lfo.shape, &LFO_SHAPES, setter, 148.);
                 lfo_plot(ui, lfo.shape.value());
+                surprise_controls::motion::timing(ui,&lfo.hz,&lfo.sync,&lfo.beats,setter);
                 ui.columns(2, |columns| {
                     let (rate, title) = if lfo.sync.value() {
                         (&lfo.beats, "Beats per cycle")
                     } else {
                         (&lfo.hz, "Rate")
                     };
-                    let response = rotary(&mut columns[0], rate, title, setter);
+                    let response = rotary(&mut columns[0], rate, title, setter, &texture);
                     routing.knob_destination(
                         &columns[0],
                         &response,
                         Destination::Rack(LFO_RATE_TARGET_START + self.lfo),
                     );
-                    columns[1].add_space(22.);
-                    toggle(&mut columns[1], "Tempo sync", &lfo.sync, setter);
+                    rotary(&mut columns[1], &lfo.start_phase, "Start phase", setter, &texture);
+
                     toggle(&mut columns[1], "Retrigger on note", &lfo.retrigger, setter);
                 });
             }
@@ -126,6 +143,11 @@ impl RightBank {
                     );
                 });
                 let filter = &controls.filters[self.filter];
+                if filter.temporal_mode.value(){surprise_controls::temporal_plot(ui,&filter.temporal,&filter.surprise.meter);let responses=knobs(ui,[(&filter.temporal.density,"Density"),(&filter.temporal.dispersion,"Dispersion")],setter,&texture);for (i,response) in responses.iter().enumerate(){routing.knob_destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+27+i));}surprise_controls::temporal_details_routed(ui,&filter.temporal,setter,FILTERS[self.filter],&filter.surprise.meter,|ui,response,i|routing.destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+27+i)));}
+                else if filter.gravity_mode.value(){surprise_controls::gravity_plot(ui,&filter.gravity,&filter.surprise.meter);let responses=knobs(ui,[(&filter.gravity.center,"Center"),(&filter.gravity.gravity,"Gravity")],setter,&texture);for (i,response) in responses.iter().enumerate(){routing.knob_destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+18+i));}surprise_controls::gravity_details_routed(ui,&filter.gravity,setter,FILTERS[self.filter],&filter.surprise.meter,|ui,response,i|routing.destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+18+i)));}
+                else if filter.thermal_mode.value(){surprise_controls::thermal_plot(ui,&filter.thermal,&filter.surprise.meter);let responses=knobs(ui,[(&filter.thermal.temperature,"Temperature"),(&filter.thermal.pressure,"Pressure")],setter,&texture);for (i,response) in responses.iter().enumerate(){routing.knob_destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+9+i));}surprise_controls::thermal_details_routed(ui,&filter.thermal,setter,FILTERS[self.filter],&filter.surprise.meter,|ui,response,i|routing.destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+9+i)));}
+                else if filter.surprise_mode.value(){surprise_controls::plot(ui,&filter.surprise);let responses=knobs(ui,[(&filter.surprise.focus,"Focus"),(&filter.surprise.expectation,"Expectation")],setter,&texture);for (i,response) in responses.iter().enumerate(){routing.knob_destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+0+i));}surprise_controls::details_routed(ui,&filter.surprise,setter,FILTERS[self.filter],|ui,response,i|routing.destination(ui,response,Destination::Rack(crate::ultra_controls::SPECTRAL_TARGET_START+36*self.filter+0+i)));}
+                else{
                 filter_plot(
                     ui,
                     filter.enabled.value(),
@@ -137,6 +159,7 @@ impl RightBank {
                     ui,
                     [(&filter.cutoff, "Cutoff"), (&filter.resonance, "Resonance")],
                     setter,
+                    &texture,
                 );
                 for (index, response) in responses.iter().enumerate() {
                     routing.knob_destination(
@@ -145,7 +168,9 @@ impl RightBank {
                         Destination::Rack(FILTER_TARGET_START + self.filter * 2 + index),
                     );
                 }
-                choices(ui, "Type", &filter.kind, &FILTER_LABELS, setter, 150.);
+                }
+                let before=if filter.temporal_mode.value(){7}else if filter.gravity_mode.value(){6}else if filter.thermal_mode.value(){5}else if filter.surprise_mode.value(){4}else{filter.kind.value()};let mut mode=before;egui::ComboBox::from_id_salt("hyacinth-filter-type").selected_text(if mode==7{"Temporal"}else if mode==6{"Gravity"}else if mode==5{"Thermal"}else if mode==4{"Surprise"}else{FILTER_LABELS[mode as usize]}).show_ui(ui,|ui|{for(i,name)in FILTER_LABELS.iter().chain([&"Surprise",&"Thermal",&"Gravity",&"Temporal"]).enumerate(){ui.selectable_value(&mut mode,i as i32,*name);}});if mode!=before{if let Some(s)=setter{if mode<4{s.begin_set_parameter(&filter.kind);s.set_parameter(&filter.kind,mode);s.end_set_parameter(&filter.kind);}for(p,v)in [(&filter.surprise_mode,mode==4),(&filter.thermal_mode,mode==5),(&filter.gravity_mode,mode==6),(&filter.temporal_mode,mode==7)]{if p.value()==v{continue;}s.begin_set_parameter(p);s.set_parameter(p,v);s.end_set_parameter(p);}}}
+
                 choices(
                     ui,
                     "Routing",
@@ -192,11 +217,12 @@ fn knobs(
     ui: &mut egui::Ui,
     [(left, left_title), (right, right_title)]: [(&FloatParam, &str); 2],
     setter: Option<&ParamSetter<'_>>,
+    texture: &egui::TextureHandle,
 ) -> [egui::Response; 2] {
     ui.columns(2, |columns| {
         [
-            rotary(&mut columns[0], left, left_title, setter),
-            rotary(&mut columns[1], right, right_title, setter),
+            rotary(&mut columns[0], left, left_title, setter, texture),
+            rotary(&mut columns[1], right, right_title, setter, texture),
         ]
     })
 }
@@ -206,6 +232,7 @@ fn rotary(
     parameter: &FloatParam,
     title: &str,
     setter: Option<&ParamSetter<'_>>,
+    texture: &egui::TextureHandle,
 ) -> egui::Response {
     const DIAMETER: f32 = 124.;
     let scale = DIAMETER / 104.;
@@ -232,13 +259,22 @@ fn rotary(
         .data(|data| data.get_temp::<KnobState>(id))
         .unwrap_or_default();
     let base = parameter.unmodulated_normalized_value();
-    let live = parameter.modulated_normalized_value();
+    let live = mirror_rack_modulation::ui::widget_offset(ui.ctx(), &response).map(|offset| {
+        let target = mirror_rack_modulation::ui::widget_target(ui.ctx(), &response).unwrap_or_default() as usize;
+        if (LFO_RATE_TARGET_START..LFO_RATE_TARGET_START + 4).contains(&target) {
+            let sign = if title == "Beats per cycle" { -1. } else { 1. };
+            parameter.preview_normalized(parameter.value() * (sign * 4. * offset).exp2())
+        } else if target == crate::ultra_controls::FILTER_TARGET_START || target == crate::ultra_controls::FILTER_TARGET_START + 2 {
+            parameter.preview_normalized(parameter.value() * (5. * offset.clamp(-1., 1.)).exp2())
+        } else {
+            parameter.modulated_normalized_value() + offset
+        }
+    }).unwrap_or_else(|| parameter.modulated_normalized_value()).clamp(0., 1.);
     let (value, editing) =
         knob_interaction::update(ui, &response, parameter, &mut state, base, scale, setter);
     ui.ctx().data_mut(|data| data.insert_temp(id, state));
 
     let painter = ui.painter();
-    let texture = ultra_ceramic_knob(ui.ctx());
     painter.image(
         texture.id(),
         artwork,

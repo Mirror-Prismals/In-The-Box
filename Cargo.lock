@@ -163,6 +163,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
 name = "baseview"
 version = "0.1.0"
 source = "git+https://github.com/RustAudio/baseview.git?rev=237d323c729f3aa99476ba3efa50129c5e86cad3#237d323c729f3aa99476ba3efa50129c5e86cad3"
@@ -363,18 +369,23 @@ dependencies = [
 
 [[package]]
 name = "color-distortion-vst3"
-version = "0.2.20"
+version = "0.9.0"
 dependencies = [
  "baseview",
  "cocoa",
  "crossbeam-queue",
  "egui-baseview",
+ "gravity-dsp",
  "image",
  "mirror-rack-modulation",
  "nih_plug",
  "objc",
  "rustfft",
  "serde_json",
+ "surprise-controls",
+ "surprise-dsp",
+ "temporal-dsp",
+ "thermal-dsp",
  "ultra-ifs-dsp",
 ]
 
@@ -981,6 +992,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gravity-dsp"
+version = "0.1.0"
+dependencies = [
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,12 +1069,15 @@ dependencies = [
  "nih_plug",
  "serde",
  "serde_json",
+ "surprise-controls",
+ "surprise-dsp",
 ]
 
 [[package]]
 name = "hyacinth-dsp"
 version = "0.1.0"
 dependencies = [
+ "miniz_oxide 0.8.9",
  "rustfft",
  "serde",
  "serde_json",
@@ -1076,20 +1098,30 @@ dependencies = [
 
 [[package]]
 name = "in-the-box"
-version = "0.6.3"
+version = "0.9.0"
 dependencies = [
  "ab_glyph",
+ "base64",
  "baseview",
+ "cc",
  "color-distortion-vst3",
+ "crossbeam-queue",
  "egui-baseview",
+ "gravity-dsp",
  "hyacinth",
  "image",
  "mirror-rack-modulation",
+ "mirror-stock-api",
  "nih_plug",
  "realtape-dsp",
  "rfd",
+ "serde",
  "serde_json",
  "starried-dsp",
+ "surprise-controls",
+ "surprise-dsp",
+ "temporal-dsp",
+ "thermal-dsp",
 ]
 
 [[package]]
@@ -1100,6 +1132,24 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "individual"
+version = "0.9.0"
+dependencies = [
+ "ab_glyph",
+ "baseview",
+ "egui-baseview",
+ "hyacinth",
+ "image",
+ "mirror-rack-modulation",
+ "nih_plug",
+ "realtape-dsp",
+ "rfd",
+ "serde",
+ "serde_json",
+ "starried-dsp",
 ]
 
 [[package]]
@@ -1374,10 +1424,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mirror-mod-api"
+version = "0.1.0"
+
+[[package]]
 name = "mirror-rack-modulation"
 version = "0.1.0"
 dependencies = [
  "egui",
+]
+
+[[package]]
+name = "mirror-stock-api"
+version = "0.1.0"
+dependencies = [
+ "mirror-mod-api",
 ]
 
 [[package]]
@@ -2224,7 +2285,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2394,6 +2455,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
 
 [[package]]
+name = "surprise-controls"
+version = "0.1.0"
+dependencies = [
+ "egui-baseview",
+ "gravity-dsp",
+ "nih_plug",
+ "surprise-dsp",
+ "temporal-dsp",
+ "thermal-dsp",
+]
+
+[[package]]
+name = "surprise-dsp"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-queue",
+ "gravity-dsp",
+ "rustfft",
+ "serde_json",
+ "temporal-dsp",
+ "thermal-dsp",
+]
+
+[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2427,12 +2512,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "temporal-dsp"
+version = "0.1.0"
+dependencies = [
+ "rustfft",
+ "serde_json",
+]
+
+[[package]]
 name = "termcolor"
 version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "thermal-dsp"
+version = "0.1.0"
+dependencies = [
+ "rustfft",
+ "serde_json",
 ]
 
 [[package]]

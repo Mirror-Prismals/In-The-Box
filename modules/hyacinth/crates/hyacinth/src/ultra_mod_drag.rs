@@ -1,7 +1,7 @@
-//! Routes drag-and-drop gestures through Hyacinth Ultra's existing modulation matrix.
+//! Routes drag-and-drop gestures through Original Hyacinth's existing modulation matrix.
 use crate::{
     ultra_controls::{
-        decode_engine_target, engine_target_is_output, HyacinthUltraControls, MASTER_TARGET,
+        HyacinthUltraControls,
         SOURCE_LABELS,
     },
     ultra_editor::Destination,
@@ -10,24 +10,8 @@ use egui_baseview::egui::{self, Color32, Sense, Stroke, Vec2};
 use nih_plug::prelude::{Param, ParamSetter};
 use std::time::Duration;
 
-const START_DEPTH: f32 = 0.25;
+const START_DEPTH: f32 = 1.;
 const GLOW: Color32 = Color32::from_rgb(255, 191, 81);
-
-pub(crate) fn initial_depth(source: usize, destination: Destination) -> f32 {
-    // An envelope dropped on an amplitude control should act as an amp
-    // envelope immediately, rather than leave 75% of the sound unshaped.
-    let amplitude = match destination {
-        Destination::Rack(1 | 3 | 5 | MASTER_TARGET) => true,
-        Destination::Engine(id) => decode_engine_target(id)
-            .is_some_and(|(_, engine, parameter)| engine_target_is_output(engine, parameter)),
-        _ => false,
-    };
-    if (1..=4).contains(&source) && amplitude {
-        1.0
-    } else {
-        START_DEPTH
-    }
-}
 
 struct DragSource {
     owner: egui::Id,
@@ -69,6 +53,8 @@ impl<'a> Routing<'a> {
         }
     }
 
+    pub(crate) fn clear_instance(&self,ctx:&egui::Context){ctx.data_mut(|data|{data.remove::<Vec<PendingRoute>>(self.owner.with("pending"));data.remove::<Feedback>(self.owner.with("feedback"));});}
+
     pub(crate) fn source(&self, ui: &mut egui::Ui, source: usize) -> egui::Response {
         let enabled = self.setter.is_some() && ui.is_enabled();
         let sense = if enabled {
@@ -78,11 +64,11 @@ impl<'a> Routing<'a> {
         };
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(20.), sense);
         let center = rect.center();
-        if (1..SOURCE_LABELS.len()).contains(&source) {
+        if (1..=14).contains(&source) {
             mirror_rack_modulation::ui::source(
                 ui,
                 &response,
-                (source - 1) as u32,
+                if source<=8{(source-1)as u32}else if source<=12{(mirror_rack_modulation::MACRO+source-9)as u32}else{(mirror_rack_modulation::SEQ+source-13)as u32},
                 SOURCE_LABELS[source],
             );
         }
@@ -213,7 +199,7 @@ impl<'a> Routing<'a> {
             pending.retain(|pending| {
                 let route = &self.controls.routes[pending.row];
                 pending.expires > now
-                    && (route.source.value() != pending.source as i32
+                    && (route.source_index() != pending.source
                         || Destination::from_route(route) != pending.target)
             });
         });
@@ -246,7 +232,7 @@ impl<'a> Routing<'a> {
             .data(|data| data.get_temp::<Vec<PendingRoute>>(pending_id))
             .unwrap_or_default();
         let duplicate = self.controls.routes.iter().any(|route| {
-            route.source.value() == source as i32 && Destination::from_route(route) == target
+            route.source_index() == source && Destination::from_route(route) == target
         }) || pending
             .iter()
             .any(|route| route.source == source && route.target == target);
@@ -270,10 +256,12 @@ impl<'a> Routing<'a> {
                 expires: now + 10.,
             });
             target.write(Some(setter), route);
-            let depth = initial_depth(source, target);
+            let depth = START_DEPTH;
             set(setter, &route.amount, depth);
             // Set the source last so only a completely configured route can go live.
-            set(setter, &route.source, source as i32);
+            let motion=source.saturating_sub(8) as i32;
+            if route.motion_source.value()!=motion {set(setter, &route.motion_source, motion); }
+            set(setter, &route.source, if source<=8{source as i32}else{0});
             format!(
                 "{source_name} → {target_name} · Row {:02} · +{:.0}%",
                 row + 1,

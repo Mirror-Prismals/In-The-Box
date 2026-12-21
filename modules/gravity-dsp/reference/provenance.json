@@ -1,0 +1,12 @@
+{
+  "source_sha256": "bb996e11f0e30980bb5aff423b278b5e362e6bdc9802d5b9ccb375538436f941",
+  "sample_rate": 48000,
+  "frames": 184320,
+  "cases": [
+    "Lens",
+    "Collapse",
+    "Repel",
+    "Drift",
+    "Automation"
+  ]
+}

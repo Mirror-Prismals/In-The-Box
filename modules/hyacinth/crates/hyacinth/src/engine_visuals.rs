@@ -339,22 +339,39 @@ pub(super) fn note_name(n: u8) -> String {
 const BLUE: Color32 = Color32::from_rgb(99, 205, 255);
 const PINK: Color32 = Color32::from_rgb(255, 139, 203);
 pub(super) fn primary_2d(e: Engine) -> bool {
-    matches!(e, Engine::Learning | Engine::Garden | Engine::Prism | Engine::Loom)
+    matches!(
+        e,
+        Engine::Learning | Engine::Garden | Engine::Prism | Engine::Loom | Engine::Moonshine
+    )
 }
 fn sample_rgb(x: f64, gain: f64) -> Color32 {
     let x = if x.is_finite() { x } else { 0. };
-    let word = ((x * gain * 8388608. + 0.5).floor().clamp(-8388608., 8388607.) + 8388608.) as u32;
+    let word = ((x * gain * 8388608. + 0.5)
+        .floor()
+        .clamp(-8388608., 8388607.)
+        + 8388608.) as u32;
     Color32::from_rgb((word >> 16) as u8, (word >> 8) as u8, word as u8)
 }
 fn signal_frame(p: &Painter, r: Rect, title: &str) -> Rect {
     p.rect_filled(r, 4., Color32::from_rgb(15, 20, 29));
-    p.rect_stroke(r, 4., Stroke::new(1., GRID), egui_baseview::egui::StrokeKind::Inside);
+    p.rect_stroke(
+        r,
+        4.,
+        Stroke::new(1., GRID),
+        egui_baseview::egui::StrokeKind::Inside,
+    );
     label(p, xy(r, 0.5, 0.07), title, Color32::from_rgb(192, 199, 217));
     let plot = region(r, 0.035, 0.18, 0.965, 0.90);
     for i in 1..4 {
         let t = i as f32 / 4.;
-        p.line_segment([xy(plot, t, 0.), xy(plot, t, 1.)], Stroke::new(0.5, GRID.gamma_multiply(0.45)));
-        p.line_segment([xy(plot, 0., t), xy(plot, 1., t)], Stroke::new(0.5, GRID.gamma_multiply(0.45)));
+        p.line_segment(
+            [xy(plot, t, 0.), xy(plot, t, 1.)],
+            Stroke::new(0.5, GRID.gamma_multiply(0.45)),
+        );
+        p.line_segment(
+            [xy(plot, 0., t), xy(plot, 1., t)],
+            Stroke::new(0.5, GRID.gamma_multiply(0.45)),
+        );
     }
     plot
 }
@@ -371,7 +388,9 @@ fn phase_pair(p: &Painter, r: Rect, l: &[f64], right: &[f64], phase: f64, scale:
     let side = plot_rect.width().min(plot_rect.height());
     let orbit = Rect::from_center_size(plot_rect.center(), Vec2::splat(side));
     let n = l.len().min(right.len());
-    if n < 2 { return; }
+    if n < 2 {
+        return;
+    }
     let sample = |i: usize| {
         let f = (i as f64 + phase * n as f64).rem_euclid(n as f64);
         let j = f.floor() as usize;
@@ -380,7 +399,10 @@ fn phase_pair(p: &Painter, r: Rect, l: &[f64], right: &[f64], phase: f64, scale:
     };
     let clipped = p.with_clip_rect(plot_rect);
     for i in 0..n {
-        clipped.line_segment([sample(i), sample((i + 1) % n)], Stroke::new(1.65, sample_rgb(l[i], gain)));
+        clipped.line_segment(
+            [sample(i), sample((i + 1) % n)],
+            Stroke::new(1.65, sample_rgb(l[i], gain)),
+        );
     }
 }
 pub(super) fn draw_primary(p: &Painter, r: Rect, e: Engine, v: &View) {
@@ -388,64 +410,172 @@ pub(super) fn draw_primary(p: &Painter, r: Rect, e: Engine, v: &View) {
     p.rect_filled(r, 0., Color32::from_rgb(28, 25, 36));
     // Leave the original mechanism caption at the top of the recessed display.
     let area = region(r, 0.012, 0.115, 0.988, 0.965);
+    if e == Engine::Moonshine {
+        let bars = signal_frame(
+            &p,
+            region(area, 0., 0., 1., 0.59),
+            "MOONSHINE / 48 HARMONIC GRADES",
+        );
+        let peak = v.a.iter().chain(&v.b).copied().fold(0.001f64, f64::max);
+        for (side, values) in [&v.a, &v.b].into_iter().enumerate() {
+            for (h, &amp) in values.iter().take(48).enumerate() {
+                let height = (amp.max(0.) / peak).sqrt() as f32;
+                p.rect_filled(
+                    region(
+                        bars,
+                        (h as f32 + side as f32 * 0.46) / 48.,
+                        1. - height,
+                        (h as f32 + side as f32 * 0.46 + 0.4) / 48.,
+                        1.,
+                    ),
+                    0.,
+                    if side == 0 { RIGHT } else { BLUE },
+                );
+            }
+        }
+        let left: Vec<_> = v.lines.iter().map(|x| x[1]).collect();
+        let right: Vec<_> = v.lines.iter().map(|x| x[3]).collect();
+        wave_pair(&p, region(area, 0., 0.61, 1., 1.), &left, &right, 0.55);
+        return;
+    }
     if e == Engine::Learning {
-        let (l, right) = if v.a.len() >= 1042 { (&v.a[18..530], &v.a[530..1042]) } else { (&[][..], &[][..]) };
+        let (l, right) = if v.a.len() >= 1042 {
+            (&v.a[18..530], &v.a[530..1042])
+        } else {
+            (&[][..], &[][..])
+        };
         wave_pair(&p, region(area, 0., 0., 0.57, 0.85), l, right, 0.43);
-        phase_pair(&p, region(area, 0.585, 0., 1., 0.85), l, right, v.a.get(5).copied().unwrap_or(0.), 0.46, 0.8);
-        for (i, name) in ["Pitch", "Pull", "Mass", "Goals", "RGB", "Echo"].iter().enumerate() {
+        phase_pair(
+            &p,
+            region(area, 0.585, 0., 1., 0.85),
+            l,
+            right,
+            v.a.get(5).copied().unwrap_or(0.),
+            0.46,
+            0.8,
+        );
+        for (i, name) in ["Pitch", "Pull", "Mass", "Goals", "RGB", "Echo"]
+            .iter()
+            .enumerate()
+        {
             let x = i as f32 / 6.;
             let bar = region(area, x + 0.01, 0.90, x + 0.155, 0.925);
             p.rect_filled(bar, 1., GRID);
             let strength = v.a.get(6 + i).copied().unwrap_or(0.).clamp(0., 1.) as f32;
             p.rect_filled(region(bar, 0., 0., strength, 1.), 1., BLUE);
-            label(&p, xy(area, x + 0.0825, 0.976), name, Color32::from_gray(190));
+            label(
+                &p,
+                xy(area, x + 0.0825, 0.976),
+                name,
+                Color32::from_gray(190),
+            );
         }
         return;
     }
-    let detail = signal_frame(&p, region(area, 0., 0., 0.30, 1.), match e {
-        Engine::Garden => "COMPLEX STATES", Engine::Prism => "ATTENTION WEIGHTS", Engine::Loom => "ENCODE / RECONSTRUCT", _ => "",
-    });
+    let detail = signal_frame(
+        &p,
+        region(area, 0., 0., 0.30, 1.),
+        match e {
+            Engine::Garden => "COMPLEX STATES",
+            Engine::Prism => "ATTENTION WEIGHTS",
+            Engine::Loom => "ENCODE / RECONSTRUCT",
+            _ => "",
+        },
+    );
     match e {
         Engine::Garden => {
             let radius = (detail.width() / 3.).min(detail.height() / 2.) * 0.34;
             for j in 0..6 {
-                let center = xy(detail, ((j % 3) as f32 + 0.5) / 3., ((j / 3) as f32 + 0.5) / 2.);
+                let center = xy(
+                    detail,
+                    ((j % 3) as f32 + 0.5) / 3.,
+                    ((j / 3) as f32 + 0.5) / 2.,
+                );
                 p.circle_stroke(center, radius, Stroke::new(1., GRID));
                 for ch in 0..2 {
                     let i = j + ch * 6;
                     if let (Some(&x), Some(&y)) = (v.a.get(i), v.b.get(i)) {
                         let to = center + Vec2::new(x as f32, -y as f32) * radius * 1.8;
                         let color = if ch == 0 { BLUE } else { PINK };
-                        p.line_segment([center, to], Stroke::new(1.4, color));p.circle_filled(to, 2.5, color);
+                        p.line_segment([center, to], Stroke::new(1.4, color));
+                        p.circle_filled(to, 2.5, color);
                     }
                 }
             }
         }
         Engine::Prism => {
-            for head in 0..4 { for ch in 0..2 { for j in 0..32 {
-                let w = v.a.get((ch * 4 + head) * 32 + j).copied().unwrap_or(0.);
-                let alpha = (0.07 + 0.93 * (w * 6.).clamp(0., 1.).powf(0.6)) as f32;
-                let y = (head as f32 + ch as f32 * 0.37 + 0.1) / 4.;
-                p.rect_filled(region(detail, j as f32 / 32., y, (j + 1) as f32 / 32. - 0.002, y + 0.075), 0., if ch == 0 { BLUE } else { PINK }.gamma_multiply(alpha));
-            }}}
+            for head in 0..4 {
+                for ch in 0..2 {
+                    for j in 0..32 {
+                        let w = v.a.get((ch * 4 + head) * 32 + j).copied().unwrap_or(0.);
+                        let alpha = (0.07 + 0.93 * (w * 6.).clamp(0., 1.).powf(0.6)) as f32;
+                        let y = (head as f32 + ch as f32 * 0.37 + 0.1) / 4.;
+                        p.rect_filled(
+                            region(
+                                detail,
+                                j as f32 / 32.,
+                                y,
+                                (j + 1) as f32 / 32. - 0.002,
+                                y + 0.075,
+                            ),
+                            0.,
+                            if ch == 0 { BLUE } else { PINK }.gamma_multiply(alpha),
+                        );
+                    }
+                }
+            }
         }
         Engine::Loom => {
             let depth = v.a.get(4).copied().unwrap_or(0.) as usize;
             if (3..=6).contains(&depth) {
                 let h = 1. / (depth + 1) as f32;
-                for (i, level) in v.a.get(5..).unwrap_or(&[]).chunks_exact(68).take(depth + 1).enumerate() {
+                for (i, level) in
+                    v.a.get(5..)
+                        .unwrap_or(&[])
+                        .chunks_exact(68)
+                        .take(depth + 1)
+                        .enumerate()
+                {
                     let y = (i as f32 + 0.5) * h;
-                    if i < depth {p.line_segment([xy(detail, 0.35, y), xy(detail, 0.65, y)], Stroke::new(1. + 2. * level[0] as f32, Color32::from_rgb(level[1] as u8, level[2] as u8, level[3] as u8)));}
-                    plot(&p, region(detail, 0., y - h * 0.38, 0.35, y + h * 0.38), &level[4..36], 0.43, BLUE);
-                    plot(&p, region(detail, 0.65, y - h * 0.38, 1., y + h * 0.38), &level[36..68], 0.43, PINK);
+                    if i < depth {
+                        p.line_segment(
+                            [xy(detail, 0.35, y), xy(detail, 0.65, y)],
+                            Stroke::new(
+                                1. + 2. * level[0] as f32,
+                                Color32::from_rgb(level[1] as u8, level[2] as u8, level[3] as u8),
+                            ),
+                        );
+                    }
+                    plot(
+                        &p,
+                        region(detail, 0., y - h * 0.38, 0.35, y + h * 0.38),
+                        &level[4..36],
+                        0.43,
+                        BLUE,
+                    );
+                    plot(
+                        &p,
+                        region(detail, 0.65, y - h * 0.38, 1., y + h * 0.38),
+                        &level[36..68],
+                        0.43,
+                        PINK,
+                    );
                 }
             }
         }
         _ => {}
     }
     let (l, right): (Vec<f64>, Vec<f64>) = if e == Engine::Loom {
-        (v.b.get(..256).unwrap_or(&[]).to_vec(), v.b.get(256..512).unwrap_or(&[]).to_vec())
-    } else { (v.lines.iter().map(|x| x[1]).collect(), v.lines.iter().map(|x| x[3]).collect()) };
+        (
+            v.b.get(..256).unwrap_or(&[]).to_vec(),
+            v.b.get(256..512).unwrap_or(&[]).to_vec(),
+        )
+    } else {
+        (
+            v.lines.iter().map(|x| x[1]).collect(),
+            v.lines.iter().map(|x| x[3]).collect(),
+        )
+    };
     wave_pair(&p, region(area, 0.315, 0., 0.715, 1.), &l, &right, 3.3);
     phase_pair(&p, region(area, 0.73, 0., 1., 1.), &l, &right, 0., 3.3, 1.);
 }
@@ -459,17 +589,53 @@ mod primary_tests {
         use egui::Shape;
         use serde_json::json;
         let color = |c: Color32| [c.r(), c.g(), c.b(), c.a()];
-        shapes.iter().filter_map(|s| match &s.shape {
-            Shape::Rect(r) => Some(json!(["rect",r.rect.min.x,r.rect.min.y,r.rect.max.x,r.rect.max.y,color(r.fill)])),
-            Shape::LineSegment { points, stroke } => Some(json!(["line",points.iter().map(|p|[p.x,p.y]).collect::<Vec<_>>(),color(stroke.color),stroke.width])),
-            Shape::Path(path) => {
-                let egui::epaint::ColorMode::Solid(c) = path.stroke.color else { return None; };
-                Some(json!(["line",path.points.iter().map(|p|[p.x,p.y]).collect::<Vec<_>>(),color(c),path.stroke.width]))
-            }
-            Shape::Circle(c) => Some(json!(["circle",c.center.x,c.center.y,c.radius,color(c.fill),color(c.stroke.color),c.stroke.width])),
-            Shape::Text(t) => Some(json!(["text",t.pos.x,t.pos.y,t.galley.text(),color(t.override_text_color.unwrap_or(t.fallback_color))])),
-            _ => None,
-        }).collect()
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Rect(r) => Some(json!([
+                    "rect",
+                    r.rect.min.x,
+                    r.rect.min.y,
+                    r.rect.max.x,
+                    r.rect.max.y,
+                    color(r.fill)
+                ])),
+                Shape::LineSegment { points, stroke } => Some(json!([
+                    "line",
+                    points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+                    color(stroke.color),
+                    stroke.width
+                ])),
+                Shape::Path(path) => {
+                    let egui::epaint::ColorMode::Solid(c) = path.stroke.color else {
+                        return None;
+                    };
+                    Some(json!([
+                        "line",
+                        path.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+                        color(c),
+                        path.stroke.width
+                    ]))
+                }
+                Shape::Circle(c) => Some(json!([
+                    "circle",
+                    c.center.x,
+                    c.center.y,
+                    c.radius,
+                    color(c.fill),
+                    color(c.stroke.color),
+                    c.stroke.width
+                ])),
+                Shape::Text(t) => Some(json!([
+                    "text",
+                    t.pos.x,
+                    t.pos.y,
+                    t.galley.text(),
+                    color(t.override_text_color.unwrap_or(t.fallback_color))
+                ])),
+                _ => None,
+            })
+            .collect()
     }
     #[test]
     fn signal_panels_use_live_data_and_keep_memory_material_in_3d() {
@@ -477,27 +643,151 @@ mod primary_tests {
         assert!(!primary_2d(Engine::Tube));
         let ctx = egui::Context::default();
         let folder = std::env::var_os("HYACINTH_SIGNAL_FRAMES");
-        if let Some(folder)=&folder {std::fs::create_dir_all(folder).unwrap();}
-        for engine in [Engine::Learning,Engine::Garden,Engine::Prism,Engine::Loom] {
+        if let Some(folder) = &folder {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        for engine in [
+            Engine::Learning,
+            Engine::Garden,
+            Engine::Prism,
+            Engine::Loom,
+        ] {
             assert!(primary_2d(engine));
-            let mut rack=Rack::new(48000.);let mut patch=Patch::new(engine);
-            if engine==Engine::Learning {patch.values[3]=0.55;}
-            rack.configure(engine,patch,true);rack.action(Action::Note(60,true,0.8));
-            let mut first=None;let mut moved=false;
-            for frame in 0..20 {
-                rack.render(&mut [[0.;2];2400]);
-                let view=rack.view();
-                let out=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(984.,234.))),..Default::default()},|ctx| {
-                    let p=ctx.layer_painter(egui::LayerId::background());draw_primary(&p,Rect::from_min_size(Pos2::ZERO,Vec2::new(984.,234.)),engine,&view);
-                });
-                let labels:Vec<_>=out.shapes.iter().filter_map(|s|if let egui::Shape::Text(t)=&s.shape {Some(t.galley.text())}else{None}).collect();
-                assert!(labels.contains(&"STEREO WAVEFORM"));assert!(labels.contains(&"RGB PHASE PORTRAIT"));
-                assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Path(p) if p.points.len()>100)));
-                let data=geometry(&out.shapes);let encoded=serde_json::to_string(&data).unwrap();
-                if let Some(first)=&first {moved|=first!=&encoded;}else{first=Some(encoded.clone());}
-                if let Some(folder)=&folder {std::fs::write(std::path::Path::new(folder).join(format!("{}-{frame:02}.json",engine as usize)),encoded).unwrap();}
+            let mut rack = Rack::new(48000.);
+            let mut patch = Patch::new(engine);
+            if engine == Engine::Learning {
+                patch.values[3] = 0.55;
             }
-            assert!(moved,"{} ignored live data",engine.name());
+            rack.configure(engine, patch, true);
+            rack.action(Action::Note(60, true, 0.8));
+            let mut first = None;
+            let mut moved = false;
+            for frame in 0..20 {
+                rack.render(&mut [[0.; 2]; 2400]);
+                let view = rack.view();
+                let out = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(984., 234.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let p = ctx.layer_painter(egui::LayerId::background());
+                        draw_primary(
+                            &p,
+                            Rect::from_min_size(Pos2::ZERO, Vec2::new(984., 234.)),
+                            engine,
+                            &view,
+                        );
+                    },
+                );
+                let labels: Vec<_> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| {
+                        if let egui::Shape::Text(t) = &s.shape {
+                            Some(t.galley.text())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                assert!(labels.contains(&"STEREO WAVEFORM"));
+                assert!(labels.contains(&"RGB PHASE PORTRAIT"));
+                assert!(out
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Path(p) if p.points.len()>100)));
+                let data = geometry(&out.shapes);
+                let encoded = serde_json::to_string(&data).unwrap();
+                if let Some(first) = &first {
+                    moved |= first != &encoded;
+                } else {
+                    first = Some(encoded.clone());
+                }
+                if let Some(folder) = &folder {
+                    std::fs::write(
+                        std::path::Path::new(folder)
+                            .join(format!("{}-{frame:02}.json", engine as usize)),
+                        encoded,
+                    )
+                    .unwrap();
+                }
+            }
+            assert!(moved, "{} ignored live data", engine.name());
+        }
+    }
+    #[test]
+    fn moonshine_preserves_all_harmonics_and_original_visualizer_colors() {
+        let ctx = egui::Context::default();
+        let v = View {
+            a: vec![0.25; 48],
+            b: vec![0.5; 48],
+            lines: (0..128)
+                .map(|i| {
+                    [
+                        i as f64 / 127.,
+                        (i as f64 * 0.1).sin() * 0.2,
+                        0.,
+                        (i as f64 * 0.13).cos() * 0.2,
+                    ]
+                })
+                .collect(),
+            ..View::default()
+        };
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(984., 234.))),
+                ..Default::default()
+            },
+            |ctx| {
+                draw_primary(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    Rect::from_min_size(Pos2::ZERO, Vec2::new(984., 234.)),
+                    Engine::Moonshine,
+                    &v,
+                );
+            },
+        );
+        let bars = out
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.fill==RIGHT||r.fill==BLUE))
+            .count();
+        assert_eq!(bars, 96, "Both channels retain every harmonic grade");
+        let waves: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Path(path) if path.points.len() == 128 => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waves.len(), 2);
+        for (path, color) in waves.iter().zip([BLUE, PINK]) {
+            assert!(matches!(path.stroke.color,egui::epaint::ColorMode::Solid(c)if c==color));
+            assert!(path
+                .points
+                .iter()
+                .all(|p| p.x.is_finite() && p.y.is_finite()));
+        }
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                if let egui::Shape::Text(t) = &s.shape {
+                    Some(t.galley.text())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for name in [
+            "MOONSHINE / 48 HARMONIC GRADES",
+            "STEREO WAVEFORM",
+            "LEFT",
+            "RIGHT",
+        ] {
+            assert!(labels.contains(&name));
         }
     }
 }

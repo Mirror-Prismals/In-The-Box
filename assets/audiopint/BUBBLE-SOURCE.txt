@@ -1,0 +1,1 @@
+Mirror / Wormwood Art/AudioWorkstation/BubbleNotes/Baked/images.rgba8, schema 2. Eight original idle frames per duration family; premultiplied reflection RGB and transmitted-background occlusion alpha, no recoloring. Source SHA256 e7e43e43ecf160599fc43ee2ed8e1ae47b80a8f52eb6b69249196623a1f59fae

@@ -144,22 +144,23 @@ fn render_pair(
 ) -> (f64, f64) {
     let mut difference = 0.;
     let mut signal = 0.;
-    for frame in from..from + count {
-        if frame == from || frame % 128 == 0 {
-            audio.begin_block(rack, 120.);
-            plain.begin_block(plain_rack, 120.);
+    for start in (from..from+count).step_by(127) {
+        let n=127.min(from+count-start);
+        let mut x:Vec<_>=(start..start+n).map(input).collect();
+        let mut y=x.clone();
+        audio.begin_block(rack,120.);
+        plain.begin_block(plain_rack,120.);
+        audio.render(&mut x,false);
+        plain.render(&mut y,false);
+        for (i,(x,y)) in x.into_iter().zip(y).enumerate(){
+            assert!(x.into_iter().all(f32::is_finite));
+            if start+i-from>2048 {
+                difference+=f64::from((x[0]-y[0]).powi(2));
+                signal+=f64::from(y[0].powi(2));
+            }
         }
-        let x = audio.frame(input(frame), false);
-        let y = plain.frame(input(frame), false);
-        assert!(x.into_iter().all(f32::is_finite));
-        if frame - from > 2048 {
-            difference += f64::from((x[0] - y[0]).powi(2));
-            signal += f64::from(y[0].powi(2));
-        }
-        if frame % 128 == 127 {
-            audio.end_block();
-            plain.end_block();
-        }
+        audio.end_block();
+        plain.end_block();
     }
     (difference, signal)
 }
@@ -250,4 +251,190 @@ fn whole_rack_state_keeps_connections_but_module_reload_and_unload_break_them() 
         old.params[&format!("link_enabled_{i}")],
         ParamValue::Bool(false)
     )));
+}
+
+#[test]
+fn chorima_recall_ignores_removed_parameters_and_only_disconnects_retired_ports() {
+    let mut state = PluginState {
+        version: "0.8.0".into(),
+        params: Default::default(),
+        fields: Default::default(),
+    };
+    state.params.insert("rack_layout".into(), ParamValue::I32(6));
+    for prefix in ["chorima_", "chorima2_", "b_chorima_", "b_chorima2_"] {
+        for key in ["dry", "noteTranspose", "noteScaleLock", "microRoute", "adtRoute",
+            "motion_macro_1", "filter0Type", "lfo0Hz", "echoCount"] {
+            state.params.insert(format!("{prefix}{key}"), ParamValue::F32(1.));
+        }
+    }
+    let routes = [
+        (6, signals::OUTPUT_AUDIO, 3, 1, false),
+        (2, signals::MACRO, 3, 1, true),
+        (12, signals::MACRO, 3, 4, false),
+        (13, signals::SEQ, 2, 2, false),
+        (32, signals::ENV, 3, 1, false),
+        (33, signals::LFO, 12, 1, false),
+        (2, signals::LFO, 12, 14, false),
+        (2, signals::LFO, 33, 15, false),
+        (32, signals::INPUT_AMPLITUDE, 13, 34, false),
+        (12, signals::OUTPUT_AUDIO, 33, 42, false),
+        (2, signals::MACRO, 32, 13, false),
+    ];
+    for (i, (from, source, to, target, _)) in routes.iter().copied().enumerate() {
+        let n = i + 1;
+        state.params.insert(format!("link_enabled_{n}"), ParamValue::Bool(true));
+        for (field, value) in [("source_module", from), ("source", source), ("target_module", to), ("target", target)] {
+            state.params.insert(format!("link_{field}_{n}"), ParamValue::I32(value as i32));
+        }
+    }
+    crate::restore_rack_layout(&mut state);
+    for (i, (_, _, _, _, expected)) in routes.into_iter().enumerate() {
+        assert!(matches!(state.params[&format!("link_enabled_{}",i+1)], ParamValue::Bool(v) if v == expected));
+    }
+    assert!(!state.params.keys().any(|k| crate::removed_module_key(k)));
+}
+
+#[test]
+#[ignore = "Loads an installed effect. Set ITB_TEST_VST3 and ITB_TEST_TARGET for other plug-ins."]
+fn vst3_color_envelope_round_trip() {
+    use crate::vst3_host::{self as vst, FIRST};
+    let name=std::env::var("ITB_TEST_VST3").unwrap_or("Class D".into());
+    let target=std::env::var("ITB_TEST_TARGET").unwrap_or("Gain".into());
+    let (path,_)=vst::installed().into_iter().find(|(_,stem)|stem==&name).expect("Install test VST3");
+    let (uid,label)=vst::classes(&path).remove(0);
+    let init=||{
+        let rack=Arc::new(Rack::new(EmbeddedMode::Effect));
+        let host=Arc::new(Host{rack:rack.clone()});
+        let audio=RackAudio::new(&rack,&config()).unwrap();
+        (rack,host,audio)
+    };
+    let (rack,host,mut audio)=init();
+    rack.vst3.load(0,vst::Patch::new(&path,uid,label),&path).unwrap();
+    rack.swap_positions(FIRST,1,host.as_ref());
+    let slot=&rack.vst3.slots[0];
+    let param=slot.targets().into_iter().find(|(_,label)|label==&target).unwrap().0;
+    let params=slot.view().0;
+    let knob=params[param as usize-1].as_ref().unwrap();
+    knob.set(0.4);
+    let (other,other_host,mut plain)=init();
+    other_host.set_state(host.get_state());
+    assert!(other.enabled(FIRST));
+    let g=rack.links.generations();
+    assert!(rack.links.connect(&ConnectionRequest{
+        source_slot:0,source:signals::ENV as u32,target_slot:FIRST,target:param,
+        source_generation:g[0],target_generation:g[FIRST],
+    },host.as_ref()));
+    let note=NoteEvent::NoteOn{timing:0,voice_id:None,channel:0,note:64,velocity:1.};
+    for (engine,params) in [(&mut audio,&rack),(&mut plain,&other)] {
+        engine.begin_block(params,120.);
+        engine.event(note);
+    }
+    if name=="Brusfri" {
+        // This denoiser passes audio through until it has learned a noise profile.
+        let learn=slot.targets().into_iter().find(|(_,label)|label=="Learn").unwrap().0 as usize - 1;
+        let reference=other.vst3.slots[0].view().0;
+        for v in [1.,0.] {
+            for list in [&params,&reference]{list[learn].as_ref().unwrap().set(v);}
+            if v==0.{break;}
+            for frame in 0..65536 {
+                if frame%128==0{audio.begin_block(&rack,120.);plain.begin_block(&other,120.);}
+                let noise=[0.005*(frame as f32*1.21).sin();2];
+                audio.frame(noise,false);
+                plain.frame(noise,false);
+                if frame%128==127{audio.end_block();plain.end_block();}
+            }
+        }
+    }
+    match name.as_str(){
+        "Class D"=>assert_eq!(audio.block_latency(),240),
+        "SyndtSphere"=>assert_eq!(audio.block_latency(),0),
+        "Brusfri"=>assert_eq!(audio.block_latency(),960),
+        _=>{}
+    }
+    let (change,energy)=render_pair(&rack,&mut audio,&other,&mut plain,0,16384);
+    eprintln!("{name} {target}: difference={change} energy={energy} latency={} route={:?}",audio.block_latency(),rack.links.display_routes());
+    assert!(energy>0.01 && change>energy*0.00001);
+    assert!(slot.view().1.is_empty());
+    assert_eq!(knob.value(),0.4);
+    let state=host.get_state();
+    assert!(state.fields.contains_key("vst3_bank"));
+    assert!(state.fields.contains_key("b_vst3_bank"));
+    other_host.set_state(state);
+    let restored=&other.vst3.slots[0];
+    assert_eq!(restored.targets(),slot.targets());
+    assert_eq!(restored.view().0[param as usize-1].as_ref().unwrap().value(),0.4);
+    assert!(other.links.routes[0].enabled.value());
+    assert_eq!(other.links.routes[0].target.value(),param as i32);
+    other.move_position(1,2,other_host.as_ref());
+    assert_eq!(other.order()[2],FIRST);
+    other.set_enabled(FIRST,false,other_host.as_ref());
+    assert!(!other.links.routes[0].enabled.value() && !restored.occupied());
+}
+
+#[test]
+fn vst3_missing_plugin_keeps_slot_and_routes_without_loading_preset_paths() {
+    use crate::vst3_host::FIRST;
+    let rack=Arc::new(Rack::new(EmbeddedMode::Effect));
+    let host=Host{rack:rack.clone()};
+    let mut audio=RackAudio::new(&rack,&config()).unwrap();
+    rack.set_enabled(0,false,&host);
+    rack.b.swap_positions(FIRST,0,&host);
+    let mut state=host.get_state();
+    let raw=r#"[{"uid":"00","file":"../../missing.vst3","name":"Missing","state":"","params":[[4294967294,0.3]]},null,null,null,null]"#;
+    state.fields.insert("b_vst3_bank".into(),raw.into());
+    host.set_state(state);
+    audio.begin_block(&rack,120.);
+    assert_eq!(audio.block_latency(),0);
+    assert!(audio.frame([0.1,0.2],false)[0].is_finite());
+    let slot=&rack.b.vst3.slots[0];
+    assert!(rack.b.enabled(FIRST) && !slot.view().1.is_empty());
+    assert_eq!(slot.name(),"Missing");
+    assert!(host.get_state().fields["b_vst3_bank"].contains("4294967294"));
+}
+
+#[test]
+#[ignore = "Requires Class D.vst3"]
+fn guest_batch_and_sample_reference_match_with_irregular_buffers() {
+    use crate::vst3_host::{self as vst,FIRST};
+    let rack=Arc::new(Rack::new(EmbeddedMode::Effect));
+    let host=Host{rack:rack.clone()};
+    rack.set_enabled(0,false,&host);
+    let mut audio=RackAudio::new(&rack,&config()).unwrap();
+    let (path,_)=vst::installed().into_iter().find(|(_,name)|name=="Class D").unwrap();
+    let (uid,label)=vst::classes(&path).remove(0);
+    for i in 0..2 {
+        rack.vst3.load(i,vst::Patch::new(&path,uid.clone(),label.clone()),&path).unwrap();
+        let pos=rack.order().iter().position(|&x|x==FIRST+i).unwrap();
+        rack.swap_positions(pos,i,&host);
+    }
+    let reference=Arc::new(Rack::new(EmbeddedMode::Effect));
+    let other=Host{rack:reference.clone()};
+    let mut plain=RackAudio::new(&reference,&config()).unwrap();
+    other.set_state(host.get_state());
+    let mut at=0;
+    for feedback in [false,true] {
+        if feedback {
+            for (r,h) in [(&rack,&host),(&reference,&other)] {
+                let g=r.links.generations();
+                assert!(r.links.connect(&ConnectionRequest{
+                    source_slot:FIRST+1,source:signals::OUTPUT_AUDIO as u32,
+                    target_slot:FIRST,target:1,source_generation:g[FIRST+1],target_generation:g[FIRST],
+                },h));
+            }
+        }
+        for n in [1,7,31,32,33,65,127,101,99,111,64,95,112,82,59,112] {
+            audio.begin_block(&rack,120.);
+            plain.begin_block(&reference,120.);
+            assert_eq!(audio.block_latency(),480);
+            let mut buf:Vec<_>=(at..at+n).map(input).collect();
+            audio.render(&mut buf,false);
+            for y in buf {
+                let expected=plain.frame(input(at),false);
+                assert!((expected[0]-y[0]).abs()<1e-6,"sample {at}, {expected:?} vs {y:?}");
+                at+=1;
+            }
+            audio.end_block();
+            plain.end_block();
+        }
+    }
 }
