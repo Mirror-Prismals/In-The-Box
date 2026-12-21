@@ -58,12 +58,7 @@ impl EmbeddedUltra {
     /// default is raised on oscillator A so a new effect can be heard.
     /// Hosts restore their project parameters over these construction defaults.
     pub fn rack_controls_for(mode: EmbeddedMode) -> Arc<UltraControls> {
-        let effect_output = (mode == EmbeddedMode::Effect).then_some(0.08);
-        Arc::new(UltraControls::for_profile(
-            mode == EmbeddedMode::Instrument,
-            false,
-            effect_output,
-        ))
+        Arc::new(UltraControls::for_insert(mode == EmbeddedMode::Instrument, false))
     }
 
     /// Prepare the DSP on the setup thread. Returns None for rates outside

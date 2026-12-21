@@ -585,6 +585,12 @@ impl UltraControls {
         )));
         targets
     }
+    // New audio inserts need audible output. Keep this default identical in
+    // the rack and in both plug-in formats without changing saved parameters.
+    pub(crate) fn for_insert(instrument: bool, host_bypass: bool) -> Self {
+        Self::for_profile(instrument, host_bypass, (!instrument).then_some(0.08))
+    }
+
     pub(crate) fn for_profile(
         instrument: bool,
         host_bypass: bool,

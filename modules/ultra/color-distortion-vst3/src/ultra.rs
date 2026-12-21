@@ -696,7 +696,9 @@ pub struct ColorDistortionUltra {
 }
 impl Default for ColorDistortionUltra {
     fn default() -> Self {
-        let controls = Arc::new(UltraControls::default());
+        let controls = Arc::new(UltraControls::for_insert(
+            cfg!(feature = "midi-instrument"), true,
+        ));
         Self {
             runtime: Box::new(Runtime::new(48000., &controls)),
             prediction_clock:Default::default(),
