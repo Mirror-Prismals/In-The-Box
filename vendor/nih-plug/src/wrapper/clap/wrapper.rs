@@ -1,4 +1,22 @@
 use atomic_float::AtomicF32;
+
+#[cfg(target_os = "macos")]
+use objc::{msg_send, rc::StrongPtr, runtime::Object, sel, sel_impl};
+
+// Baseview appends its own NSView synchronously in spawn(). Keep the editor
+// and its view together until gui.destroy. The parent belongs to the DAW.
+#[cfg(target_os = "macos")]
+struct EmbeddedEditor {
+    _editor: Box<dyn Any + Send>,
+    view: StrongPtr,
+}
+
+// Like the editor handle, the view lives behind the wrapper's mutex. CLAP
+// requires set_parent, show, hide and destroy on the main thread. The audio
+// thread only checks whether an editor exists and never touches the view.
+#[cfg(target_os = "macos")]
+unsafe impl Send for EmbeddedEditor {}
+
 use atomic_refcell::{AtomicRefCell, AtomicRefMut};
 use clap_sys::events::{
     clap_event_header, clap_event_midi, clap_event_midi_sysex, clap_event_note,
@@ -2760,7 +2778,7 @@ impl<P: ClapPlugin> Wrapper<P> {
     ) -> bool {
         check_null_ptr!(false, plugin, (*plugin).plugin_data, window);
         // For this function we need the underlying Arc so we can pass it to the editor
-        let wrapper = Arc::from_raw((*plugin).plugin_data as *const Self);
+        let wrapper = std::mem::ManuallyDrop::new(Arc::from_raw((*plugin).plugin_data as *const Self));
 
         let window = &*window;
 
@@ -2780,15 +2798,39 @@ impl<P: ClapPlugin> Wrapper<P> {
                 };
 
                 // This extension is only exposed when we have an editor
-                *editor_handle = Some(
-                    wrapper
-                        .editor
-                        .borrow()
-                        .as_ref()
-                        .unwrap()
-                        .lock()
-                        .spawn(parent_handle, wrapper.clone().make_gui_context()),
-                );
+                #[cfg(target_os = "macos")]
+                let (parent, before) = {
+                    let parent = window.specific.cocoa as *mut Object;
+                    if parent.is_null() || api != CLAP_WINDOW_API_COCOA {
+                        return false;
+                    }
+                    let views: *mut Object = msg_send![parent, subviews];
+                    let count: usize = msg_send![views, count];
+                    (parent, count)
+                };
+
+                let editor = wrapper
+                    .editor
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .lock()
+                    .spawn(parent_handle, Arc::clone(&wrapper).make_gui_context());
+
+                #[cfg(target_os = "macos")]
+                let editor: Box<dyn Any + Send> = {
+                    let views: *mut Object = msg_send![parent, subviews];
+                    let count: usize = msg_send![views, count];
+                    if count != before + 1 {
+                        return false;
+                    }
+                    let child: *mut Object = msg_send![views, lastObject];
+                    Box::new(EmbeddedEditor {
+                        _editor: editor,
+                        view: StrongPtr::retain(child),
+                    })
+                };
+                *editor_handle = Some(editor);
 
                 true
             } else {
@@ -2799,9 +2841,6 @@ impl<P: ClapPlugin> Wrapper<P> {
                 false
             }
         };
-
-        // Leak the Arc again since we only needed a clone to pass to the GuiContext
-        let _ = Arc::into_raw(wrapper);
 
         result
     }
@@ -2818,15 +2857,38 @@ impl<P: ClapPlugin> Wrapper<P> {
         // This is only relevant for floating windows
     }
 
-    unsafe extern "C" fn ext_gui_show(_plugin: *const clap_plugin) -> bool {
-        // TODO: Does this get used? Is this only for the free-standing window extension? (which we
-        //       don't implement) This wouldn't make any sense for embedded editors.
-        false
+    unsafe fn set_embedded_visibility(plugin: *const clap_plugin, visible: bool) -> bool {
+        check_null_ptr!(false, plugin, (*plugin).plugin_data);
+        let wrapper = &*((*plugin).plugin_data as *const Self);
+        #[cfg(target_os = "macos")]
+        {
+            // Release the lock before calling AppKit, which may reenter the editor.
+            let view = {
+                let handle = wrapper.editor_handle.lock();
+                let Some(editor) = handle.as_ref().and_then(|h| h.downcast_ref::<EmbeddedEditor>()) else {
+                    return false;
+                };
+                editor.view.clone()
+            };
+            let hidden = if visible { objc::runtime::NO } else { objc::runtime::YES };
+            let _: () = msg_send![*view, setHidden: hidden];
+            let actual: objc::runtime::BOOL = msg_send![*view, isHidden];
+            actual == hidden
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Other embedded backends follow the host window's visibility.
+            let _ = visible;
+            wrapper.editor_handle.lock().is_some()
+        }
     }
 
-    unsafe extern "C" fn ext_gui_hide(_plugin: *const clap_plugin) -> bool {
-        // TODO: Same as the above
-        false
+    unsafe extern "C" fn ext_gui_show(plugin: *const clap_plugin) -> bool {
+        Self::set_embedded_visibility(plugin, true)
+    }
+
+    unsafe extern "C" fn ext_gui_hide(plugin: *const clap_plugin) -> bool {
+        Self::set_embedded_visibility(plugin, false)
     }
 
     unsafe extern "C" fn ext_latency_get(plugin: *const clap_plugin) -> u32 {
