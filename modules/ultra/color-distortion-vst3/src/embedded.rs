@@ -87,8 +87,8 @@ impl EmbeddedUltra {
         })
     }
 
-    pub fn latency_samples(&self)->u32{self.runtime.prediction_latency(&self.controls)}
-    pub fn reset_filter_learning(&mut self){self.runtime.reset_prediction();self.through.clear();}
+    pub fn latency_samples(&self)->u32{self.runtime.filter_latency(&self.controls)}
+    pub fn reset_filter_learning(&mut self){self.runtime.reset_filters();self.through.clear();}
     pub fn reset(&mut self) {
         self.through.clear();self.through_latency=0;
         self.runtime.reset(&self.controls);
@@ -106,7 +106,9 @@ impl EmbeddedUltra {
             .controls
             .oscillators
             .iter()
-            .all(|osc| !osc.enabled.value() || osc.trigger.value() != 0);
+            .all(|osc| !osc.enabled.value() || osc.trigger.value() != 0)
+            // A host-fed filter already carries the chain input.
+            && !self.controls.filters.iter().any(|f| f.audio_feed.value() == 1);
     }
 
     /// Deliver a host event at its actual sample offset before rendering that
@@ -320,6 +322,70 @@ mod tests {
 
     fn set<P: Param>(parameter: &P, value: P::Plain) {
         unsafe { parameter.as_ptr().set_normalized_value(parameter.preview_normalized(value)); }
+    }
+
+    #[test]
+    fn host_filter_takes_stereo_without_a_parallel_chain_copy() {
+        let c = EmbeddedUltra::rack_controls_for(EmbeddedMode::Effect);
+        for o in &c.oscillators { set(&o.enabled,false); }
+        set(&c.filters[1].audio_feed,1);
+        set(&c.master,1.);
+        let mut plugin = EmbeddedUltra::new(c.clone(),Arc::default(),48000.).unwrap();
+        plugin.begin_span(120.);
+        let stereo = [0.25,-0.5];
+        for _ in 0..2048 { assert_eq!(plugin.frame_in_chain(stereo),stereo); }
+        set(&c.filters[1].enabled,true);
+        set(&c.filters[1].cutoff,200.);
+        plugin.begin_span(120.);
+        for _ in 0..1024 {
+            plugin.frame_in_chain(stereo);
+            plugin.frame_in_chain(stereo.map(|v| -v));
+        }
+        assert!(plugin.frame_in_chain(stereo)[1].abs()<0.1);
+    }
+
+    #[test]
+    fn local_macro_and_rack_offsets_drive_both_circuit_banks() {
+        use crate::circuit_params::{first, target_value};
+        use mirror_rack_modulation as rack;
+        // Exercise both ends of the circuit destination range, including
+        // the B bank whose IDs exceed the range of an eight-bit integer.
+        for (bank, design) in [(0, 0), (1, 9)] {
+            let local = EmbeddedUltra::rack_controls_for(EmbeddedMode::Effect);
+            let remote = EmbeddedUltra::rack_controls_for(EmbeddedMode::Effect);
+            for c in [&local, &remote] {
+                for osc in &c.oscillators { set(&osc.enabled, false); }
+                let f = &c.filters[bank];
+                set(&f.audio_feed, 1);
+                set(&f.enabled, true);
+                set(&f.circuit, design as i32 + 1);
+                set(&c.motion.macros[0].value, 1.);
+            }
+            let target = first(bank, design);
+            let cutoff = |c: &UltraControls| c.filters[bank].banks[design].controls[0].value.value();
+            let saved = cutoff(&local);
+            set(&local.routes[0].motion_source, 1);
+            set(&local.routes[0].circuit_target, target_value(target));
+            set(&local.routes[0].amount, 0.5);
+            assert_eq!(local.routes[0].target_index(), target);
+            let spawn = |c| EmbeddedUltra::new(c, Arc::default(), 48_000.).unwrap();
+            let mut a = spawn(local.clone());
+            let mut b = spawn(remote.clone());
+            let mut plain = spawn(remote.clone());
+            for p in [&mut a, &mut b, &mut plain] { p.begin_span(120.); }
+            let mut difference = 0_f32;
+            for frame in 0..4096 {
+                let x = [(frame as f32 * 0.37).sin() * 0.5, -0.15];
+                let y = a.frame_in_chain(x);
+                let mut offsets = rack::Offsets::default();
+                offsets.add(target as u32, a.rack_signals()[rack::MACRO] * 0.5);
+                assert_eq!(y, b.frame_with_modulation(x, &offsets));
+                difference = difference.max((y[0] - plain.frame_in_chain(x)[0]).abs());
+            }
+            assert!(difference > 1e-4, "no audible change on bank {bank}");
+            assert_eq!(cutoff(&local), saved);
+            assert_eq!(cutoff(&remote), saved);
+        }
     }
 
     #[test]

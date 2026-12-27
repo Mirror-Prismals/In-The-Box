@@ -10,7 +10,8 @@ use std::{
 };
 
 const MAX_PRESET_BYTES: u64 = 128 * 1024;
-const RETIRED_ENGINE_PARAMS: [&str; 5] = [
+const RETIRED_ENGINE_PARAMS: [&str; 6] = [
+    "cnot_toggle_ui",
     "palette_enabled",
     "palette_r",
     "palette_g",
@@ -19,11 +20,12 @@ const RETIRED_ENGINE_PARAMS: [&str; 5] = [
 ];
 
 pub(crate) fn is_retired_ultra_param(id: &str) -> bool {
-    id.strip_prefix("engine_")
-        .and_then(|id| id.rsplit_once('_'))
-        .is_some_and(|(parameter, oscillator)| {
-            matches!(oscillator, "1" | "2" | "3") && RETIRED_ENGINE_PARAMS.contains(&parameter)
-        })
+    id
+            .strip_prefix("engine_")
+            .and_then(|id| id.rsplit_once('_'))
+            .is_some_and(|(parameter, oscillator)| {
+                matches!(oscillator, "1" | "2" | "3") && RETIRED_ENGINE_PARAMS.contains(&parameter)
+            })
 }
 
 #[derive(Clone)]
@@ -40,7 +42,7 @@ enum Parameter<'a> {
     Engine(&'a EnumParam<SynthesisMode>),
     Source(&'a EnumParam<InputSource>),
 }
-fn parameters(c: &Controls) -> [(&'static str, Parameter<'_>); 40] {
+fn parameters(c: &Controls) -> [(&'static str, Parameter<'_>); 41] {
     use Parameter::*;
     [
         ("rate", Float(&c.rate)),
@@ -50,9 +52,9 @@ fn parameters(c: &Controls) -> [(&'static str, Parameter<'_>); 40] {
         ("cnot", Float(&c.cnot)),
         ("source", Source(&c.source)),
         ("bypass", Bool(&c.bypass)),
-        ("cnot_toggle_ui", Bool(&c.cnot_toggle_ui)),
         ("engine_mode", Engine(&c.mode)),
         ("icosik", Bool(&c.icosik)),
+        ("icosik_amount", Float(&c.icosik_amount)),
         ("subhex", Bool(&c.subhex)),
         ("dyn_mode", Int(&c.dyn_mode)),
         ("lab_mode", Int(&c.lab_mode)),
@@ -66,6 +68,7 @@ fn parameters(c: &Controls) -> [(&'static str, Parameter<'_>); 40] {
         ("moth_mode", Int(&c.moth_mode)),
         ("midi_trigger", Bool(&c.midi_trigger)),
         ("octave_down", Bool(&c.octave_down)),
+        ("transpose", Float(&c.transpose)),
         ("voice_limit", Int(&c.voice_limit)),
         ("glissando_ms", Float(&c.glissando_ms)),
         ("mpe", Bool(&c.mpe)),
@@ -249,7 +252,11 @@ impl Preset {
         values.entry("palette21").or_insert_with(|| json!(false));
         values.entry("anna").or_insert_with(|| json!(false));
         values.entry("moth_mode").or_insert_with(|| json!(0));
-        values.entry("octave_down").or_insert_with(|| json!(false));
+        let down = values.get("octave_down").and_then(Value::as_bool).unwrap_or(false);
+        let transpose = values.get("transpose").and_then(Value::as_f64).unwrap_or(0.0);
+        let offset = if down { 12.0 } else { 0.0 };
+        values.insert("transpose".into(), json!((transpose - offset).max(-48.0)));
+        values.insert("octave_down".into(), json!(false));
         for key in crate::TRANSFORM_AMOUNTS {
             values.entry(key).or_insert_with(|| json!(1.0));
         }
@@ -407,7 +414,8 @@ mod tests {
         assert_eq!(loaded.parameters["palette21"], json!(true));
         assert_eq!(loaded.parameters["anna"], json!(true));
         assert_eq!(loaded.parameters["moth_mode"], json!(2));
-        assert_eq!(loaded.parameters["octave_down"], json!(true));
+        assert_eq!(loaded.parameters["octave_down"], json!(false));
+        assert_eq!(loaded.parameters["transpose"], json!(-12.0));
         assert_eq!(loaded.parameters["glissando_ms"], json!(412.0));
         let params = captured["parameters"].as_object_mut().unwrap();
         for key in [
@@ -415,6 +423,7 @@ mod tests {
             "anna",
             "moth_mode",
             "octave_down",
+            "transpose",
             "glissando_ms",
         ] {
             params.remove(key);
@@ -424,6 +433,7 @@ mod tests {
         assert_eq!(legacy.parameters["anna"], json!(false));
         assert_eq!(legacy.parameters["moth_mode"], json!(0));
         assert_eq!(legacy.parameters["octave_down"], json!(false));
+        assert_eq!(legacy.parameters["transpose"], json!(0.0));
         assert_eq!(legacy.parameters["glissando_ms"], json!(0.0));
     }
     #[test]
@@ -467,6 +477,7 @@ mod tests {
         legacy["parameters"]["palette_g"] = json!(0);
         legacy["parameters"]["palette_b"] = json!(0xFFFFFF);
         legacy["parameters"]["vision_mode"] = json!(3);
+        legacy["parameters"]["cnot_toggle_ui"] = json!(false);
 
         let loaded = Preset::parse(&legacy, &c).unwrap();
         assert_eq!(loaded.json(), original);

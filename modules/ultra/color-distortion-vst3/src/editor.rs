@@ -189,7 +189,7 @@ pub(crate) fn draw_ultra(
     setter: Option<&ParamSetter>,
 ) {
     let i = prepare_ultra_oscillator(state, c, d);
-    let routing = crate::mod_drag::Routing::new(c, setter);
+    let routing = crate::mod_drag::Routing::new(c, d, setter);
     ui::draw_panel(
         ctx,
         &mut state.states[i],

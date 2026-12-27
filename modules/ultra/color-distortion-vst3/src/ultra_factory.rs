@@ -185,6 +185,7 @@ pub(crate) const FACTORY: &[FactoryPreset] = &[
             ("engine_su3_rate_2", F(96.0)),
             ("engine_su3_level_2", F(0.18)),
             ("osc_ring_amount_2", F(0.50)),
+            ("osc_ring_sine_2", B(false)),
             ("lfo_shape_1", I(1)),
             ("lfo_hz_1", F(0.36)),
             ("mod_source_1", I(5)),

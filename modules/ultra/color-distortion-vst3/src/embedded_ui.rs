@@ -31,7 +31,14 @@ impl EmbeddedUltraPanel {
         }
     }
 
-    pub fn clear_instance_ui(&self,ctx:&egui::Context){crate::mod_drag::Routing::new(&self.controls,None).clear_instance(ctx);}
+    pub fn clear_instance_ui(&self,ctx:&egui::Context){crate::mod_drag::Routing::new(&self.controls, &self.display,None).clear_instance(ctx);}
+
+    #[cfg(feature="rack-preview")]
+    pub fn plate_id(&self)->Option<egui::TextureId>{
+        let view=&self.state.states[self.state.selected];
+        if view.firmware_ui.open {return None;}
+        view.texture.as_ref().map(|t|t.id())
+    }
 
     pub fn preferred_size(&self) -> [f32; 2] {
         Self::CANVAS_SIZE
@@ -54,7 +61,7 @@ impl EmbeddedUltraPanel {
             prefix,
         });
         let setter = gui.as_ref().map(|gui| ParamSetter::new(gui));
-        let routing = crate::mod_drag::Routing::new(&self.controls, setter.as_ref());
+        let routing = crate::mod_drag::Routing::new(&self.controls, &self.display, setter.as_ref());
         let [width, height] = self.preferred_size();
         ui.set_min_size(Vec2::new(width, height));
         let index =

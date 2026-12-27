@@ -3,16 +3,23 @@
 use crate::{mod_drag::Routing, ui::bend_slider, ultra::UltraDisplay, UltraControls};
 use egui_baseview::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use nih_plug::prelude::*;
+use crate::{circuit,circuit_params};
 use std::sync::atomic::Ordering;
 
+// The divider in the panel artwork sits at x=1042 in logical pixels.
+const SIDEBAR_LEFT: f32 = 1052.;
+const SIDEBAR_WIDTH: f32 = 350.;
+pub(crate) const SIDEBAR_CENTER: f32 = SIDEBAR_LEFT + SIDEBAR_WIDTH / 2.;
 const IVORY: Color32 = Color32::from_rgb(226, 211, 179);
 const DIM: Color32 = Color32::from_rgb(167, 155, 132);
 const BRASS: Color32 = Color32::from_rgb(189, 153, 93);
 const INSET: Color32 = Color32::from_rgb(24, 24, 21);
+#[cfg(feature = "rack-preview")]
+use crate::ultra_params::LFO_TARGET_START;
 use crate::ultra_params::{
-    FilterControls, ModRoute, BEND_RANGE_TARGET_START, ENVELOPE_TARGET_START, FILTER_TARGET_START,
-    FM_TARGET_START, LFO_TARGET_START, MIXER_LEVEL_TARGET_START, SOURCE_LABELS as SOURCE_NAMES,
-    TARGET_LABELS as TARGET_NAMES,
+    FilterControls, ModRoute, BEND_RANGE_TARGET_START,
+    FM_TARGET_START, MIXER_LEVEL_TARGET_START, SOURCE_LABELS as SOURCE_NAMES,
+
 };
 
 fn set<P: Param>(setter: Option<&ParamSetter>, p: &P, v: P::Plain) {
@@ -88,23 +95,68 @@ fn choice(
         set(setter, p, v);
     }
 }
+fn filter_input(ui: &mut egui::Ui, filter: &FilterControls, setter: Option<&ParamSetter>) {
+    let sources = crate::ultra_params::FILTER_FEEDS;
+    let feed = &filter.audio_feed;
+    let mut selected = feed.value();
+    ui.horizontal(|ui| {
+        ui.label("INPUT");
+        ui.selectable_value(&mut selected, 0, "Oscillators")
+            .on_hover_text("Use the oscillators routed to this filter.");
+        ui.selectable_value(&mut selected, 1, sources[1])
+            .on_hover_text("Feed the stereo plug-in input directly into this filter.");
+        egui::ComboBox::from_id_salt("filter-modulator-input")
+            .width(110.)
+            .selected_text(if selected >= 2 { sources[selected as usize] } else { "ENV / LFO / SEQ" })
+            .show_ui(ui, |ui| {
+                for (index, source) in sources.iter().enumerate().skip(2) {
+                    ui.selectable_value(&mut selected, index as i32, *source);
+                }
+            });
+    });
+    if selected != feed.value() {
+        set(setter, feed, selected);
+    }
+}
+
 fn target_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSetter>,controls:&UltraControls) {
     let before = route.target_index();
     let mut index = before;
     egui::ComboBox::from_id_salt(("mod-target", route as *const ModRoute as usize))
         .width(250.)
         .height(360.)
-        .selected_text(TARGET_NAMES[before])
+        .selected_text(if controls.modulation_target_available(before) {
+            circuit_params::target_label(before)
+        } else {
+            "Inactive".into()
+        })
         .show_ui(ui, |ui| {
-            for (i, name) in TARGET_NAMES.iter().enumerate() {
+            for i in 0..crate::ultra_params::TARGET_END {
                 if !controls.modulation_target_available(i){continue;}
-                ui.selectable_value(&mut index, i, *name);
+                ui.selectable_value(&mut index, i, circuit_params::target_label(i));
             }
         });
     if index != before {
         if route.is_empty() && route.amount.value() == 0. { set(setter, &route.amount, 1.); }
         let (legacy, extended) = ModRoute::target_values(index);
-        set(setter,&route.spectral_target,if index>=crate::ultra_params::SPECTRAL_TARGET_START {(index-crate::ultra_params::SPECTRAL_TARGET_START+1)as i32}else{0});
+        let sine = crate::ultra_params::fm_sine_target_value(index);
+        if sine != route.fm_sine_target.value() {
+            set(setter, &route.fm_sine_target, sine);
+        }
+        let wet = crate::ultra_params::filter_wet_target_value(index);
+        if wet != route.filter_wet_target.value() {
+            set(setter, &route.filter_wet_target, wet);
+        }
+        let pitch = crate::ultra_params::pitch_bend_target_value(index);
+        if pitch != route.pitch_bend_target.value() {
+            set(setter, &route.pitch_bend_target, pitch);
+        }
+        let ring_rate = crate::ultra_params::ring_rate_target_value(index);
+        if ring_rate != route.ring_rate_target.value() {
+            set(setter, &route.ring_rate_target, ring_rate);
+        }
+        set(setter, &route.spectral_target, crate::ultra_params::spectral_target_value(index));
+        set(setter,&route.circuit_target,circuit_params::target_value(index));
         if extended != route.extended_target.value() {
             set(setter, &route.extended_target, extended);
         }
@@ -122,13 +174,24 @@ fn source_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSette
         .selected_text(SOURCE_NAMES[before])
         .show_ui(ui, |ui| {
             for (index, label) in SOURCE_NAMES.iter().enumerate() {
-                ui.selectable_value(&mut source, index, *label);
+                let response = ui.selectable_value(&mut source, index, *label);
+                if index >= crate::ultra_params::MIDI_PITCH_START {
+                    response.on_hover_text("Tracks the latest sounding note when this oscillator uses MIDI rate.");
+                }
             }
         });
     if source != before {
-        if route.is_empty() && route.amount.value() == 0. { set(setter, &route.amount, 1.); }
-        let (legacy, extended) = ModRoute::source_values(source);
-        set(setter, &route.motion_source, source.saturating_sub(34) as i32);
+        if before == 0 && matches!(route.amount.value(), 0.0 | 1.0) {
+            let depth = crate::mod_drag::initial_depth(source);
+            if route.amount.value() != depth {
+                set(setter, &route.amount, depth);
+            }
+        }
+        let (legacy, extended, motion, midi_pitch) = ModRoute::source_values(source);
+        if midi_pitch != route.midi_pitch_source.value() {
+            set(setter, &route.midi_pitch_source, midi_pitch);
+        }
+        set(setter, &route.motion_source, motion);
         set(setter, &route.extended_source, extended);
         set(setter, &route.source, legacy);
     }
@@ -136,27 +199,70 @@ fn source_choice(ui: &mut egui::Ui, route: &ModRoute, setter: Option<&ParamSette
 fn filter_choice(ui: &mut egui::Ui, filter: &FilterControls, setter: Option<&ParamSetter>) {
     let before = filter.mode();
     let mut mode = before;
-    let labels = ["Low-pass", "High-pass", "Band-pass", "Notch", "Comb", "Surprise", "Thermal", "Gravity", "Temporal"];
+    let labels = ["Low-pass", "High-pass", "Band-pass", "Notch", "Comb"];
+    let spectral = crate::ultra_params::SPECTRAL_NAMES;
+    let all_pass = "All-pass";
+    let selected = if let Some(k) = filter.design() {
+        circuit::DESIGNS[k].name
+    } else if let Some(kind) = filter.spectral_kind() {
+        spectral[kind as usize]
+    } else if mode == FilterControls::ALL_PASS_MODE {
+        all_pass
+    } else {
+        labels[mode as usize]
+    };
     egui::ComboBox::from_id_salt(("filter-mode", filter as *const FilterControls as usize))
-        .width(180.)
-        .selected_text(labels[mode as usize])
+        .width(235.)
+        .height(310.)
+        .selected_text(selected)
         .show_ui(ui, |ui| {
-            for (i, label) in labels.into_iter().enumerate() {
-                ui.selectable_value(&mut mode, i as u8, label);
-            }
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(135.);
+                    for (i, label) in labels.into_iter().enumerate() {
+                        ui.selectable_value(&mut mode, i as u8, label);
+                    }
+                    ui.selectable_value(&mut mode, FilterControls::ALL_PASS_MODE, all_pass)
+                        .on_hover_text("Shifts phase without changing the frequency balance. Resonance sets the steepness around cutoff.");
+                    ui.separator();
+                    for (i, label) in spectral.into_iter().enumerate() {
+                        ui.selectable_value(&mut mode, FilterControls::SPECTRAL_MODE + i as u8, label);
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("CIRCUIT 2050").color(BRASS).small());
+                    for (k, design) in circuit::DESIGNS.iter().enumerate() {
+                        ui.selectable_value(&mut mode, circuit::FIRST_MODE + k as u8, design.name);
+                    }
+                });
+            });
         });
     if mode != before {
-        if filter.temporal_mode.value()!=(mode==8){set(setter,&filter.temporal_mode,mode==8);}
-        if filter.gravity_mode.value()!=(mode==7){set(setter,&filter.gravity_mode,mode==7);}
-        if filter.thermal_mode.value()!=(mode==6){set(setter,&filter.thermal_mode,mode==6);}
-        if filter.surprise_mode.value()!=(mode==FilterControls::SURPRISE_MODE){set(setter,&filter.surprise_mode,mode==FilterControls::SURPRISE_MODE);}
-        let comb = mode == FilterControls::COMB_MODE;
-        if mode<4 && filter.kind.value() != i32::from(mode) {
+        let circuit = if (circuit::FIRST_MODE..FilterControls::SPECTRAL_MODE).contains(&mode) {
+            i32::from(mode - FilterControls::COMB_MODE)
+        } else {
+            0
+        };
+        if circuit != filter.circuit.value() {
+            set(setter, &filter.circuit, circuit);
+        }
+        for (i, flag) in [&filter.surprise_mode, &filter.thermal_mode,
+                          &filter.gravity_mode, &filter.temporal_mode].into_iter().enumerate() {
+            let selected = mode == FilterControls::SPECTRAL_MODE + i as u8;
+            if flag.value() != selected {
+                set(setter, flag, selected);
+            }
+        }
+        if mode < FilterControls::COMB_MODE && filter.kind.value() != i32::from(mode) {
             set(setter, &filter.kind, i32::from(mode));
         }
-        // If leaving Comb, set the classic mode before removing the override.
-        if comb != filter.comb.value() {
-            set(setter, &filter.comb, comb);
+        for (flag, id) in [
+            (&filter.comb, FilterControls::COMB_MODE),
+            (&filter.all_pass, FilterControls::ALL_PASS_MODE),
+        ] {
+            if flag.value() != (mode == id) {
+                set(setter, flag, mode == id);
+            }
         }
     }
 }
@@ -247,9 +353,11 @@ fn routed_slider(
     p: &FloatParam,
     label: &str,
     setter: Option<&ParamSetter>,
-    target: Option<usize>,
+    target: Option<(&UltraDisplay, usize)>,
 ) -> egui::Response {
-    let mut v = target.and_then(|id| mirror_rack_modulation::ui::display_offset(ui.ctx(), id as u32))
+    let mut v = target.and_then(|(display, id)| {
+        display.live_offset(id).or_else(|| mirror_rack_modulation::ui::display_offset(ui.ctx(), id as u32))
+    })
         .map_or_else(|| p.unmodulated_normalized_value(), |offset| p.preview_normalized(p.value() + offset).clamp(0., 1.));
     let r = ui
         .push_id(("ultra-slider", p as *const FloatParam as usize), |ui| {
@@ -310,15 +418,44 @@ fn knob(
     setter: Option<&ParamSetter>,
     live_value: Option<f32>,
 ) -> egui::Response {
+    sized_knob(ui, center, p, label, setter, live_value, 1.0, None)
+}
+
+fn routed_knob(
+    ui: &mut egui::Ui,
+    center: Pos2,
+    param: &FloatParam,
+    label: &str,
+    setter: Option<&ParamSetter>,
+    routing: &Routing<'_>,
+    target: usize,
+    live: Option<f32>,
+    scale: f32,
+) {
+    let range = routing.knob_range(target);
+    let response = sized_knob(ui, center, param, label, setter, live, scale, range);
+    routing.knob_destination(ui, &response, target);
+}
+
+fn sized_knob(
+    ui: &mut egui::Ui,
+    center: Pos2,
+    p: &FloatParam,
+    label: &str,
+    setter: Option<&ParamSetter>,
+    live_value: Option<f32>,
+    scale: f32,
+    range: Option<crate::mod_drag::KnobRange>,
+) -> egui::Response {
     let texture = knob_texture(ui.ctx());
     ui.painter().image(
         texture.id(),
-        Rect::from_center_size(center, Vec2::splat(124.0)),
+        Rect::from_center_size(center, Vec2::splat(124.0 * scale)),
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
         Color32::WHITE,
     );
     let response = ui.interact(
-        Rect::from_center_size(center, Vec2::splat(116.0)),
+        Rect::from_center_size(center, Vec2::splat(116.0 * scale)),
         ui.id()
             .with(("ultra-knob", p as *const FloatParam as usize)),
         Sense::click_and_drag(),
@@ -361,35 +498,51 @@ fn knob(
         }
     }
     let live_value = live_value.or_else(|| mirror_rack_modulation::ui::widget_offset(ui.ctx(), &response).map(|v| p.preview_plain((p.modulated_normalized_value() + v).clamp(0., 1.))));
-    let display_value = live_value.filter(|_| !editing_base);
+    let display_value = live_value.filter(|_| !editing_base && range.is_none());
+    if let Some(range) = range {
+        range.draw(ui, &response, p, normalized);
+    }
     if let Some(value) = display_value {
         normalized = p.preview_normalized(value);
     }
     let angle = (225.0 - 270.0 * normalized).to_radians();
     let v = Vec2::new(angle.cos(), -angle.sin());
     ui.painter().line_segment(
-        [center + v * 21.0, center + v * 31.0],
+        [center + v * (21.0 * scale), center + v * (31.0 * scale)],
         Stroke::new(3., IVORY),
     );
     if response.hovered() {
         ui.painter()
-            .circle_stroke(center, 46., Stroke::new(1., BRASS));
+            .circle_stroke(center, 46. * scale, Stroke::new(1., BRASS));
     }
-    text(ui, center - Vec2::new(0., 72.), label, 11., IVORY);
+    let label_size = if scale < 0.5 { 9.5 } else { 11. };
+    text(ui, center - Vec2::new(0., 72. * scale), label, label_size, IVORY);
     text(
         ui,
-        center + Vec2::new(0., 70.),
-        if let Some(hz) = display_value.filter(|_| p.unit() == " Hz") {
+        center + Vec2::new(0., 70. * scale),
+        if p.unit() == " s" {
+            let seconds = p.preview_plain(normalized);
+            if seconds < 1.0 {
+                format!("{:.0} ms", seconds * 1000.)
+            } else {
+                format!("{seconds:.2} s")
+            }
+        } else if let Some(hz) = display_value.filter(|_| p.unit() == " Hz") {
             format!("{hz:.1} Hz")
         } else {
             p.normalized_value_to_string(normalized, true)
         },
-        12.,
+        if scale < 0.5 { 10. } else { 12. },
         IVORY,
     );
     let gestures =
         "Drag up/right. Hold Shift for fine adjustment. Double-click resets. Scroll adjusts.";
-    if live_value.is_some() {
+    if let Some(range) = range {
+        let [lo, hi] = range.endpoints(p, normalized);
+        let lo = p.normalized_value_to_string(lo, true);
+        let hi = p.normalized_value_to_string(hi, true);
+        response.on_hover_text(format!("Modulation range {lo} – {hi}. {gestures}"))
+    } else if live_value.is_some() {
         let base = p.normalized_value_to_string(p.unmodulated_normalized_value(), true);
         response.on_hover_text(format!("Live value. Saved setting {base}. {gestures}"))
     } else {
@@ -406,11 +559,15 @@ pub fn draw(
 ) {
     egui::Area::new(egui::Id::new("ultra_right_controls"))
         // Keep the sidebar hit area below the Presets toolbar.
+        .default_size(Vec2::new(440., 664.))
         .fixed_pos(Pos2::new(1000., 76.))
         .order(egui::Order::Middle)
         .movable(false)
         .show(ctx, |ui| draw_right(ui, ctx, c, d, setter, selected, None));
     egui::Area::new(egui::Id::new("ultra_bottom_controls"))
+        // egui otherwise guesses a taller area and shifts its hit region
+        // over the faceplate input selector during the first frames.
+        .default_size(Vec2::new(1440., 240.))
         .fixed_pos(Pos2::new(0., 740.))
         .order(egui::Order::Middle)
         .movable(false)
@@ -421,7 +578,7 @@ pub fn draw(
             .order(egui::Order::Middle)
             .movable(false)
             .show(ctx, |ui| {
-                Routing::new(c, setter).source(ui, crate::ultra_params::HEAD_SOURCE_START + *selected * 2 + head);
+                Routing::new(c, d, setter).source(ui, crate::ultra_params::HEAD_SOURCE_START + *selected * 2 + head);
             });
     }
 }
@@ -452,7 +609,7 @@ pub(crate) fn draw_in(
             egui::UiBuilder::new().id_salt(("ultra-head-source", head))
                 .max_rect(Rect::from_min_size(Pos2::new(x, 701.), Vec2::splat(20.))),
         );
-        Routing::new(c, setter).source(&mut source, crate::ultra_params::HEAD_SOURCE_START + *selected * 2 + head);
+        Routing::new(c, d, setter).source(&mut source, crate::ultra_params::HEAD_SOURCE_START + *selected * 2 + head);
     }
 }
 
@@ -466,11 +623,12 @@ fn draw_right(
     scope: Option<egui::Id>,
 ) {
     let state_id = |label| scope.map_or(egui::Id::new(label), |id| id.with(label));
-    let routing = Routing::new(c, setter);
+    let routing = Routing::new(c, d, setter);
     ui.set_min_size(Vec2::new(440., 664.));
     local_style(ui);
-    within(ui, 1030., 101., 375., 34., "engine_select", |ui| {
+    within(ui, SIDEBAR_LEFT, 101., SIDEBAR_WIDTH, 34., "engine_select", |ui| {
         ui.horizontal(|ui| {
+            ui.add_space(46.);
             for (i, label) in ["OSCILLATOR A", "OSCILLATOR B", "OSCILLATOR C"]
                 .iter()
                 .enumerate()
@@ -481,9 +639,10 @@ fn draw_right(
     });
     let mode_id = state_id("ultra_modulator_tab");
     let mut mode = ctx.data_mut(|d| d.get_temp::<usize>(mode_id)).unwrap_or(0);
-    within(ui, 1030., 149., 375., 45., "modulator_select", |ui| {
+    within(ui, SIDEBAR_LEFT, 149., SIDEBAR_WIDTH, 45., "modulator_select", |ui| {
         ui.horizontal_wrapped(|ui| {
-            for (i, label) in ["ENVELOPES", "LFOS", "FILTERS", "LAB CLIP", "MACROS", "SEQ"]
+            ui.add_space(20.);
+            for (i, label) in ["ENVELOPES", "LFOS", "FILTERS", "COLOR", "MACROS", "SEQ"]
                 .iter()
                 .enumerate()
             {
@@ -495,20 +654,20 @@ fn draw_right(
     match mode {
         4 => {
             for i in 0..4 {
-                let x=1118.+(i%2)as f32*200.;let y=321.+(i/2)as f32*191.;
+                let x=SIDEBAR_CENTER-100.+(i%2)as f32*200.;let y=321.+(i/2)as f32*191.;
                 knob(ui,Pos2::new(x,y),&c.motion.macros[i].value,&format!("MACRO {}",i+1),setter,None);
                 within(ui,x-70.,y-110.,160.,28.,("macro-source",i),|ui|{ui.horizontal(|ui|{ui.label(format!("Macro {}",i+1));routing.source(ui,35+i);});});
             }
         }
         5 => {
-            within(ui,1050.,205.,345.,520.,"motion-sources",|ui|{
+            within(ui,SIDEBAR_LEFT,205.,SIDEBAR_WIDTH,520.,"motion-sources",|ui|{
                 surprise_controls::motion::sequences(ui,&c.motion,setter,|ui,i|{routing.source(ui,35+i);});
             });
         }
         0 => {
             let id = state_id("ultra_envelope_tab");
             let mut n = ctx.data_mut(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-            within(ui, 1075., 195., 300., 28., "env_number", |ui| {
+            within(ui, SIDEBAR_CENTER - 146., 195., 300., 28., "env_number", |ui| {
                 ui.horizontal(|ui| {
                     for i in 0..4 {
                         ui.selectable_value(&mut n, i, format!("ENV {}", i + 1));
@@ -517,24 +676,19 @@ fn draw_right(
                 });
             });
             ctx.data_mut(|d| d.insert_temp(id, n));
-            let e = &c.envelopes[n];
-            for (index, (param, label, x, y)) in [
-                (&e.attack, "ATTACK", 1118., 321.),
-                (&e.decay, "DECAY", 1318., 321.),
-                (&e.sustain, "SUSTAIN", 1118., 512.),
-                (&e.release, "RELEASE", 1318., 512.),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let response = knob(ui, Pos2::new(x, y), param, label, setter, None);
-                routing.knob_destination(ui, &response, ENVELOPE_TARGET_START + 4 * n + index);
-            }
+            envelope_ui::draw(
+                ui, &c.envelopes[n], n, &routing, setter,
+                Rect::from_min_max(
+                    Pos2::new(SIDEBAR_LEFT + 13., 239.),
+                    Pos2::new(SIDEBAR_LEFT + SIDEBAR_WIDTH - 13., 413.),
+                ),
+                Pos2::new(SIDEBAR_CENTER - 138., 513.), 92., 0.7,
+            );
         }
         1 => {
             let id = state_id("ultra_lfo_tab");
             let mut n = ctx.data_mut(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-            within(ui, 1075., 195., 300., 28., "lfo_number", |ui| {
+            within(ui, SIDEBAR_CENTER - 146., 195., 300., 28., "lfo_number", |ui| {
                 ui.horizontal(|ui| {
                     for i in 0..4 {
                         ui.selectable_value(&mut n, i, format!("LFO {}", i + 1));
@@ -544,31 +698,36 @@ fn draw_right(
             });
             ctx.data_mut(|d| d.insert_temp(id, n));
             let l = &c.lfos[n];
-            let rate = knob(ui, Pos2::new(1118., 330.), &l.hz, "RATE", setter, None);
-            routing.knob_destination(ui, &rate, LFO_TARGET_START + 2 * n);
-            let beats = knob(
-                ui,
-                Pos2::new(1318., 330.),
-                &l.beats,
-                "SYNC RATE",
-                setter,
-                None,
-            );
-            routing.knob_destination(ui, &beats, LFO_TARGET_START + 2 * n + 1);
-            within(ui, 1060., 447., 330., 36., "lfo_shape", |ui| {
+            lfo_ui::draw(ui, l, n, &routing, setter);
+            within(ui, SIDEBAR_LEFT, 562., SIDEBAR_WIDTH, 26., "lfo_shape", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("SHAPE");
                     choice(
                         ui,
                         &l.shape,
                         &["Sine", "Triangle", "Saw", "Square", "Sample & hold"],
-                        235.,
+                        105.,
                         setter,
                     );
+                    check(ui, &l.retrigger, "RETRIGGER ON MIDI NOTE", setter);
                 });
             });
-            within(ui, 1060., 504., 330., 70., "lfo_options", |ui| {
-                surprise_controls::motion::timing(ui,&l.hz,&l.sync,&l.beats,setter);
+            within(ui, SIDEBAR_LEFT, 588., 186., 27., "lfo_timing", |ui| {
+                if l.sync.value() {
+                    surprise_controls::motion::timing(ui, &l.hz, &l.sync, &l.beats, setter);
+                } else {
+                    ui.horizontal(|ui| {
+                        check(ui, &l.sync, "DAW sync", setter);
+                        let mut hz = l.hz.value();
+                        let speed = (hz * 0.01).max(0.01);
+                        let response = ui.add_enabled(setter.is_some(), egui::DragValue::new(&mut hz)
+                            .range(0.01..=crate::ultra_params::MODULATOR_MAX_HZ)
+                            .speed(speed).suffix(" Hz"));
+                        apply_float_edit(setter, &l.hz, hz, &response);
+                    });
+                }
+            });
+            within(ui, SIDEBAR_CENTER + 16., 588., 159., 27., "lfo_phase", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("START PHASE");
                     let mut degrees = l.start_phase.value();
@@ -576,25 +735,25 @@ fn draw_right(
                         .range(0.0..=360.0).speed(1.0).suffix("°"));
                     apply_float_edit(setter, &l.start_phase, degrees, &response);
                 });
-                check(ui, &l.retrigger, "RETRIGGER ON MIDI NOTE", setter);
             });
         }
         3 => {
             let engine = &c.oscillators[*selected].engine;
             let offsets = [
-                (&engine.lab_clip_l, "L* OFFSET", 1084.),
-                (&engine.lab_clip_a, "a* OFFSET", 1218.),
-                (&engine.lab_clip_b, "b* OFFSET", 1352.),
+                (&engine.lab_clip_l, "L* OFFSET", SIDEBAR_CENTER - 110.),
+                (&engine.lab_clip_a, "a* OFFSET", SIDEBAR_CENTER),
+                (&engine.lab_clip_b, "b* OFFSET", SIDEBAR_CENTER + 110.),
             ];
             within(
                 ui,
-                1060.,
+                SIDEBAR_LEFT + 17.,
                 197.,
                 334.,
                 36.,
                 ("lab_clip_options", *selected),
                 |ui| {
                     ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("LAB CLIP").color(BRASS));
                         check(ui, &engine.lab_clip_enabled, "ENABLED", setter);
                         ui.add_space(16.);
                         if ui.button("RESET OFFSETS").clicked() {
@@ -609,74 +768,33 @@ fn draw_right(
                 },
             );
             for (param, label, x) in offsets {
-                knob(ui, Pos2::new(x, 321.), param, label, setter, None);
+                sized_knob(
+                    ui, Pos2::new(x, 300.), param, label, setter, None, crate::ui::COLOR_DIAL_SCALE, None,
+                );
             }
+            ui.painter().hline(SIDEBAR_LEFT..=SIDEBAR_LEFT + SIDEBAR_WIDTH, 376., Stroke::new(1., BRASS.gamma_multiply(0.5)));
+            crate::ui::draw_color_transforms(ui, engine, setter);
         }
         _ => {
             let id = state_id("ultra_filter_tab");
             let mut n = ctx.data_mut(|d| d.get_temp::<usize>(id)).unwrap_or(0);
-            within(ui, 1120., 195., 220., 28., "filter_number", |ui| {
-                ui.horizontal(|ui| {
-                    for (i, label) in ["FILTER A", "FILTER B"].iter().enumerate() {
-                        ui.selectable_value(&mut n, i, *label);
-                    }
-                });
-            });
+            filter_ui::draw(ui, c, &mut n, &routing, setter);
             ctx.data_mut(|d| d.insert_temp(id, n));
-            let f = &c.filters[n];
-            let cutoff = knob(
-                ui,
-                Pos2::new(1118., 330.),
-                if f.temporal_mode.value(){&f.temporal.density}else if f.gravity_mode.value(){&f.gravity.center}else if f.thermal_mode.value(){&f.thermal.temperature}else if f.surprise_mode.value(){&f.surprise.focus}else{&f.cutoff},
-                if f.temporal_mode.value(){"DENSITY"}else if f.gravity_mode.value(){"CENTER"}else if f.thermal_mode.value(){"TEMPERATURE"}else if f.surprise_mode.value(){"FOCUS"}else{"CUTOFF"},
-                setter,
-                if f.surprise_mode.value()||f.thermal_mode.value()||f.gravity_mode.value()||f.temporal_mode.value(){None}else{d.filter_value(n, 0)},
-            );
-            routing.knob_destination(ui,&cutoff,if let Some(kind)=f.spectral_kind(){crate::ultra_params::SPECTRAL_TARGET_START+36*n+match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>9,surprise_dsp::Kind::Gravity=>18,surprise_dsp::Kind::Temporal=>27}+0}else{FILTER_TARGET_START+2*n+0});
-            let resonance = knob(
-                ui,
-                Pos2::new(1318., 330.),
-                if f.temporal_mode.value(){&f.temporal.dispersion}else if f.gravity_mode.value(){&f.gravity.gravity}else if f.thermal_mode.value(){&f.thermal.pressure}else if f.surprise_mode.value(){&f.surprise.expectation}else{&f.resonance},
-                if f.temporal_mode.value(){"DISPERSION"}else if f.gravity_mode.value(){"GRAVITY"}else if f.thermal_mode.value(){"PRESSURE"}else if f.surprise_mode.value(){"EXPECTATION"}else{"RESONANCE"},
-                setter,
-                if f.surprise_mode.value()||f.thermal_mode.value()||f.gravity_mode.value()||f.temporal_mode.value(){None}else{d.filter_value(n, 1)},
-            );
-            routing.knob_destination(ui,&resonance,if let Some(kind)=f.spectral_kind(){crate::ultra_params::SPECTRAL_TARGET_START+36*n+match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>9,surprise_dsp::Kind::Gravity=>18,surprise_dsp::Kind::Temporal=>27}+1}else{FILTER_TARGET_START+2*n+1});
-            within(ui, 1060., 447., 330., 36., "filter_shape", |ui| {
-                ui.horizontal(|ui| {
-                    check(ui, &f.enabled, "ENABLED", setter);
-                    filter_choice(ui, f, setter);
-                });
-            });
-            if f.temporal_mode.value(){within(ui,1060.,474.,330.,30.,"temporal-details",|ui|{surprise_controls::temporal_details_routed(ui,&f.temporal,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+27+i));});}
-            else if f.gravity_mode.value(){within(ui,1060.,474.,330.,30.,"gravity-details",|ui|{surprise_controls::gravity_details_routed(ui,&f.gravity,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+18+i));});}
-            else if f.thermal_mode.value(){within(ui,1060.,474.,330.,30.,"thermal-details",|ui|{surprise_controls::thermal_details_routed(ui,&f.thermal,setter,if n==0{"Filter A"}else{"Filter B"},&f.surprise.meter,|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+9+i));});}
-            else if f.surprise_mode.value(){within(ui,1060.,474.,330.,30.,"surprise-details",|ui|{surprise_controls::details_routed(ui,&f.surprise,setter,if n==0{"Filter A"}else{"Filter B"},|ui,response,i|routing.destination(ui,response,crate::ultra_params::SPECTRAL_TARGET_START+36*n+0+i));});}
-            within(ui, 1060., 516., 330., 60., "filter_order", |ui| {
-                ui.label("FILTER ROUTING");
-                choice(
-                    ui,
-                    &c.filter_order,
-                    &["Parallel", "A to B", "B to A"],
-                    300.,
-                    setter,
-                );
-            });
         }
     }
     let feedback = routing.feedback(ctx);
     text(
         ui,
-        Pos2::new(1218., 625.),
+        Pos2::new(SIDEBAR_CENTER, 625.),
         feedback.as_deref().unwrap_or(match mode {
-            2 => "Send any oscillator to either filter below",
+            2 => "",
             3 => "",
             _ => "Drag a source onto a highlighted control",
         }),
         11.,
         if feedback.is_some() { IVORY } else { DIM },
     );
-    within(ui, 1044., 642., 350., 24., "input-sources", |ui| {
+    within(ui, SIDEBAR_LEFT, 642., SIDEBAR_WIDTH, 24., "input-sources", |ui| {
         let amplitude = f32::from_bits(d.sources[8].load(Ordering::Relaxed));
         let pitch = f32::from_bits(d.pitch.load(Ordering::Relaxed));
         let confidence = f32::from_bits(d.confidence.load(Ordering::Relaxed));
@@ -697,9 +815,9 @@ fn draw_right(
             });
         });
     });
-    within(ui, 1050., 678., 348., 39., "master", |ui| {
+    within(ui, SIDEBAR_LEFT, 678., SIDEBAR_WIDTH, 39., "master", |ui| {
         ui.horizontal(|ui| {
-            let master = slider(ui, &c.master, "MASTER", setter);
+            let master = routed_slider(ui, &c.master, "MASTER", setter, Some((d, 29)));
             routing.destination(ui, &master, 29);
             check(ui, &c.bypass, "BYPASS", setter);
         });
@@ -716,7 +834,7 @@ fn draw_bottom(
     scope: Option<egui::Id>,
 ) {
     let state_id = |label| scope.map_or(egui::Id::new(label), |id| id.with(label));
-    let routing = Routing::new(c, setter);
+    let routing = Routing::new(c, d, setter);
     ui.set_min_size(Vec2::new(1440., 240.));
     local_style(ui);
     let tab_id = state_id("ultra_bottom_tab");
@@ -725,10 +843,10 @@ fn draw_bottom(
         ui.horizontal(|ui| {
             for (i, label) in [
                 "OSCILLATORS & ROUTING",
-                "CROSS-MODULATION",
+                "FM",
                 "RING MOD",
-                "MODULATION",
-                "PITCH BEND",
+                "MOD-MATRIX",
+                "BEND RANGE",
             ]
             .iter()
             .enumerate()
@@ -768,9 +886,9 @@ fn draw_bottom(
                         );
                     });
                     ui.add_space(7.);
-                    let level = routed_slider(ui, &o.level, "LEVEL", setter, Some(MIXER_LEVEL_TARGET_START + n));
+                    let level = routed_slider(ui, &o.level, "LEVEL", setter, Some((d, MIXER_LEVEL_TARGET_START + n)));
                     routing.destination(ui, &level, MIXER_LEVEL_TARGET_START + n);
-                    let pan = routed_slider(ui, &o.pan, "PAN", setter, Some(8 + 8 * n));
+                    let pan = routed_slider(ui, &o.pan, "PAN", setter, Some((d, 8 + 8 * n)));
                     routing.destination(ui, &pan, 8 + 8 * n);
                     ui.add_space(7.);
                     ui.horizontal(|ui| {
@@ -782,62 +900,108 @@ fn draw_bottom(
             }
         }
         1 => {
-            for (i, label) in ["A to B", "A to C", "B to A", "B to C", "C to A", "C to B"]
-                .iter()
-                .enumerate()
-            {
-                let depth = f32::from_bits(d.fm_depths[i].load(Ordering::Relaxed));
-                let response = knob(
-                    ui,
-                    Pos2::new(158. + i as f32 * 224., 858.),
-                    &c.fm[i].depth,
-                    label,
-                    setter,
-                    depth.is_finite().then_some(depth),
-                );
-                routing.knob_destination(ui, &response, FM_TARGET_START + i);
+            use crate::ultra_params::{FM_INPUTS, FM_SINE, FM_SINE_START, OscillatorControls};
+            for (i, o) in c.oscillators.iter().enumerate() {
+                let x = 196. + i as f32 * 450.;
+                let lane = ['A', 'B', 'C'][i];
+                let source = o.fm_source.value();
+                if o.uses_fm_amount() {
+                    for (slot, (param, name)) in [(&o.fm_amount, "FM"), (&o.fm_rate, "RATE")].into_iter().enumerate() {
+                        if slot == 1 && source != FM_SINE {
+                            continue;
+                        }
+                        let live = f32::from_bits(d.wave_fm_values[i][slot].load(Ordering::Relaxed));
+                        routed_knob(
+                            ui, Pos2::new(x + slot as f32 * 137., 858.), param,
+                            &format!("{lane} {name}"), setter, &routing, FM_SINE_START + i * 2 + slot,
+                            live.is_finite().then_some(live), 1.,
+                        );
+                    }
+                } else {
+                    for (slot, &input) in FM_INPUTS[i].iter().enumerate() {
+                        if source != 0 && source != slot as i32 + 2 {
+                            continue;
+                        }
+                        let from = ['A', 'B', 'C'][OscillatorControls::RING_SOURCES[i][slot]];
+                        let label = if source == 0 { format!("{from} to {lane}") } else { format!("{lane} FM") };
+                        let depth = f32::from_bits(d.fm_depths[input].load(Ordering::Relaxed));
+                        let offset = if source == 0 { slot as f32 * 137. } else { 0. };
+                        routed_knob(
+                            ui, Pos2::new(x + offset, 858.), &c.fm[input].depth,
+                            &label, setter, &routing, FM_TARGET_START + input,
+                            depth.is_finite().then_some(depth), 1.,
+                        );
+                    }
+                }
+                within(ui, x + 205., 818., 126., 112., ("fm", i), |ui| {
+                    ui.label(format!("{lane} SOURCE"));
+                    let mut choice = source;
+                    egui::ComboBox::from_id_salt(("fm-source", i))
+                        .width(106.)
+                        .selected_text(o.fm_source.to_string())
+                        .show_ui(ui, |ui| {
+                            for value in [FM_SINE, 2, 3, 4, 5, 6, 7, 0] {
+                                let label = o.fm_source.normalized_value_to_string(o.fm_source.preview_normalized(value), false);
+                                ui.selectable_value(&mut choice, value, label);
+                            }
+                        });
+                    if choice != source {
+                        set(setter, &o.fm_source, choice);
+                    }
+                });
             }
         }
         2 => {
             for i in 0..3 {
-                let x = 200. + i as f32 * 450.;
+                let x = 196. + i as f32 * 450.;
                 let o = &c.oscillators[i];
-                let response = knob(
-                    ui,
-                    Pos2::new(x, 858.),
-                    &o.ring_amount,
-                    &format!("OSC {} RING", ['A', 'B', 'C'][i]),
-                    setter,
-                    None,
+                let lane = ['A', 'B', 'C'][i];
+                routed_knob(
+                    ui, Pos2::new(x, 858.), &o.ring_amount, &format!("{lane} MIX"),
+                    setter, &routing, 30 + i, d.ring_value(i, 0), 1.,
                 );
-                routing.knob_destination(ui, &response, 30 + i);
-                within(ui, x + 100., 818., 215., 112., ("ring", i), |ui| {
-                    ui.label("MULTIPLY BY");
+                if o.ring_sine.value() && o.ring_lfo.value() == 0 {
+                    routed_knob(
+                        ui, Pos2::new(x + 137., 858.), &o.ring_rate, &format!("{lane} RATE"),
+                        setter, &routing, crate::ultra_params::RING_RATE_START + i, d.ring_value(i, 1), 1.,
+                    );
+                }
+                within(ui, x + 205., 818., 126., 112., ("ring", i), |ui| {
+                    ui.label("SOURCE");
                     let others = crate::ultra_params::OscillatorControls::RING_SOURCES[i];
-                    let mut source = o.ring_source.value().clamp(0, 1) as usize;
+                    let labels = [
+                        "Sine".to_owned(),
+                        format!("Oscillator {}", ['A', 'B', 'C'][others[0]]),
+                        format!("Oscillator {}", ['A', 'B', 'C'][others[1]]),
+                        "LFO 1".into(), "LFO 2".into(), "LFO 3".into(), "LFO 4".into(),
+                    ];
+                    let mut source = if o.ring_lfo.value() > 0 {
+                        2 + o.ring_lfo.value() as usize
+                    } else if o.ring_sine.value() {
+                        0
+                    } else {
+                        1 + o.ring_source.value().clamp(0, 1) as usize
+                    };
                     egui::ComboBox::from_id_salt(("ring-source", i))
-                        .width(190.)
-                        .selected_text(format!("Oscillator {}", ['A', 'B', 'C'][others[source]]))
+                        .width(106.)
+                        .selected_text(labels[source].as_str())
                         .show_ui(ui, |ui| {
-                            for (slot, &n) in others.iter().enumerate() {
-                                ui.selectable_value(
-                                    &mut source,
-                                    slot,
-                                    format!("Oscillator {}", ['A', 'B', 'C'][n]),
-                                );
+                            for (index, label) in labels.iter().enumerate() {
+                                ui.selectable_value(&mut source, index, label.as_str());
                             }
                         });
-                    if source as i32 != o.ring_source.value() {
-                        set(setter, &o.ring_source, source as i32);
+                    let lfo = (source as i32 - 2).max(0);
+                    if o.ring_lfo.value() != lfo {
+                        set(setter, &o.ring_lfo, lfo);
+                    }
+                    if (1..=2).contains(&source) && o.ring_source.value() != source as i32 - 1 {
+                        set(setter, &o.ring_source, source as i32 - 1);
+                    }
+                    if lfo == 0 && o.ring_sine.value() != (source == 0) {
+                        set(setter, &o.ring_sine, source == 0);
                     }
                     ui.add_space(7.);
                     check(ui, &o.ring_bypass, "BYPASS", setter);
-                    ui.add_space(5.);
-                    ui.label(
-                        egui::RichText::new("Uses this oscillator's level, pan and filter route")
-                            .size(10.)
-                            .color(DIM),
-                    );
                 });
             }
         }
@@ -853,10 +1017,10 @@ fn draw_bottom(
                     );
                     ui.spacing_mut().slider_width = 200.;
                     ui.add_space(12.);
-                    let bend = bend_slider(ui, &engine.bend_range, "BEND", setter);
+                    let bend = bend_slider(ui, &engine.bend_range, "BEND", setter, d.live_value(target, &engine.bend_range));
                     routing.destination(ui, &bend, target);
                     ui.add_space(12.);
-                    let mpe = bend_slider(ui, &engine.mpe_bend_range, "MPE BEND", setter);
+                    let mpe = bend_slider(ui, &engine.mpe_bend_range, "MPE BEND", setter, d.live_value(target + 1, &engine.mpe_bend_range));
                     routing.destination(ui, &mpe, target + 1);
                 });
             }
@@ -892,11 +1056,18 @@ fn draw_bottom(
                                         .on_hover_text("Clear this modulation row")
                                         .clicked()
                                     {
+                                        set(setter, &r.midi_pitch_source, 0);
                                         set(setter, &r.motion_source, 0);
                                         set(setter, &r.source, 0);
                                         set(setter, &r.extended_source, 0);
                                         set(setter, &r.target, 0);
-                                        set(setter, &r.extended_target, 0);set(setter,&r.spectral_target,0);
+                                        set(setter, &r.extended_target, 0);
+                                        set(setter, &r.spectral_target, 0);
+                                        set(setter, &r.circuit_target, 0);
+                                        set(setter, &r.ring_rate_target, 0);
+                                        set(setter, &r.pitch_bend_target, 0);
+                                        set(setter, &r.filter_wet_target, 0);
+                                        set(setter, &r.fm_sine_target, 0);
                                         set(setter, &r.amount, 1.);
                                     }
                                     ui.end_row();
@@ -908,6 +1079,19 @@ fn draw_bottom(
     }
 }
 
+#[path = "ultra_filter_ui.rs"]
+mod filter_ui;
+
+#[path = "ultra_lfo_ui.rs"]
+mod lfo_ui;
+
+#[path = "ultra_envelope_ui.rs"]
+mod envelope_ui;
+
 #[cfg(test)]
 #[path = "ultra_ui_interaction_tests.rs"]
 mod interaction_tests;
+
+#[cfg(feature="rack-preview")]
+#[path="rack_preview.rs"]
+pub mod rack_preview;

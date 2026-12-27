@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 struct Host {
     events: VecDeque<NoteEvent<()>>,
     transport: Transport,
+    latency: std::cell::Cell<u32>,
 }
 impl Host {
     fn new(sample_rate: f32, tempo: f64, events: impl IntoIterator<Item = NoteEvent<()>>) -> Self {
@@ -20,6 +21,7 @@ impl Host {
         Self {
             events: events.into_iter().collect(),
             transport,
+            latency: Default::default(),
         }
     }
 }
@@ -36,7 +38,7 @@ impl ProcessContext<ColorDistortionUltra> for Host {
         self.events.pop_front()
     }
     fn send_event(&mut self, _: NoteEvent<()>) {}
-    fn set_latency_samples(&self, _: u32) {}
+    fn set_latency_samples(&self, samples: u32) { self.latency.set(samples); }
     fn set_current_voice_capacity(&self, _: u32) {}
 }
 struct InitHost;
@@ -87,7 +89,7 @@ fn make_plugin(mode: SynthesisMode, trigger: i32, wet: f32) -> ColorDistortionUl
     });
     let controls = Arc::new(controls);
     ColorDistortionUltra {
-        prediction_clock: Default::default(),
+        transport_clock: Default::default(),
         runtime: Box::new(Runtime::new(48000.0, &controls)),
         controls,
         display: Arc::new(UltraDisplay::default()),
@@ -99,7 +101,7 @@ fn process(
     external: Option<&mut [Vec<f32>]>,
     tempo: f64,
     events: impl IntoIterator<Item = NoteEvent<()>>,
-) {
+) -> u32 {
     let frames = main.first().map_or(0, Vec::len);
     assert!(main.iter().all(|channel| channel.len() == frames));
     let mut buffer = Buffer::default();
@@ -133,6 +135,62 @@ fn process(
         host.events.is_empty(),
         "timestamped host events were not consumed"
     );
+    host.latency.get()
+}
+
+#[test]
+fn host_renders_each_spectral_filter_from_stereo_input_and_reports_its_latency() {
+    use surprise_dsp::Kind;
+    for kind in [Kind::Surprise, Kind::Thermal, Kind::Gravity, Kind::Temporal] {
+        let mut plugin = ColorDistortionUltra::default();
+        let controls = &plugin.controls;
+        let filter = &controls.filters[0];
+        let flag = match kind {
+            Kind::Surprise => &filter.surprise_mode,
+            Kind::Thermal => &filter.thermal_mode,
+            Kind::Gravity => &filter.gravity_mode,
+            Kind::Temporal => &filter.temporal_mode,
+        };
+        unsafe {
+            for osc in &controls.oscillators {
+                osc.enabled.as_ptr().set_normalized_value(0.);
+            }
+            flag.as_ptr().set_normalized_value(1.);
+            filter.enabled.as_ptr().set_normalized_value(1.);
+            filter
+                .audio_feed
+                .as_ptr()
+                .set_normalized_value(filter.audio_feed.preview_normalized(1));
+        }
+        let settings = filter.spectral_settings(kind, &[0.; 9]);
+        let mut reference = surprise_dsp::Processor::new(48000., true, Arc::default());
+        plugin.reset();
+        let mut input = [0.033f32, 0.045].map(|rate| {
+            (0..8192)
+                .map(|n| (rate * n as f32).sin() * 0.2)
+                .collect::<Vec<_>>()
+        });
+        let dry = input.clone();
+        let delay = process(&mut plugin, &mut input, None, 120., []) as usize;
+        assert_eq!(
+            delay,
+            surprise_dsp::kind_latency(kind, 48000., surprise_dsp::HOP)
+        );
+        // Active spectral windows can produce pre-ringing before the dry
+        // alignment point. Compare the complete output, including startup.
+        for frame in 0..dry[0].len() {
+            let expected = reference.frame([dry[0][frame], dry[1][frame]], settings);
+            assert_eq!([input[0][frame], input[1][frame]], expected, "{kind:?} at {frame}");
+        }
+        for (channel, original) in input.iter().zip(&dry) {
+            assert!(channel.iter().all(|x| x.is_finite()));
+            assert!(channel[delay..].iter().any(|x| x.abs() > 0.001));
+            assert!(channel[delay..]
+                .iter()
+                .zip(original)
+                .any(|(x, y)| (x - y).abs() > 0.001));
+        }
+    }
 }
 
 #[test]

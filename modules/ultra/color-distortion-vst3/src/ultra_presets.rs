@@ -76,6 +76,41 @@ struct StateSchema {
     bounds: BTreeMap<String, Bounds>,
 }
 
+/// Host state may predate the spectral controls. Use the same defaults as
+/// the preset browser so loading it cannot inherit the previous filter.
+pub(crate) fn restore_spectral_defaults(state: &mut PluginState, prefix: &str) {
+    static DEFAULTS: std::sync::OnceLock<BTreeMap<String, nih_plug::wrapper::state::ParamValue>> =
+        std::sync::OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| {
+        StateSchema::new()
+            .defaults
+            .params
+            .into_iter()
+            .filter(|(id, _)| {
+                [
+                    "surprise_",
+                    "thermal_",
+                    "gravity_",
+                    "temporal_",
+                    "filter_surprise_",
+                    "filter_thermal_",
+                    "filter_gravity_",
+                    "filter_temporal_",
+                    "mod_spectral_target_",
+                ]
+                .iter()
+                .any(|key| id.starts_with(key))
+            })
+            .collect()
+    });
+    for (id, value) in defaults {
+        state
+            .params
+            .entry(format!("{prefix}{id}"))
+            .or_insert_with(|| value.clone());
+    }
+}
+
 impl StateSchema {
     fn new() -> Self {
         let parameters = UltraControls::default();
@@ -129,12 +164,37 @@ impl StateSchema {
                 .bounds
                 .get(id)
                 .ok_or_else(|| format!("Unknown Color Distortion Original parameter {id}"))?;
+            // Accept integer transpose values from older patches before float validation.
+            let legacy_pitch = id.starts_with("engine_transpose_") && encoded["i32"].is_i64();
+            let converted = legacy_pitch.then(|| json!({"f32": encoded["i32"]}));
+            let encoded = converted.as_ref().unwrap_or(encoded);
             if !bounds.accepts(encoded) {
                 return Err(format!("Invalid value for {id}"));
             }
             let value = serde_json::from_value(encoded.clone())
                 .map_err(|_| format!("Invalid value for {id}"))?;
             state.params.insert(id.clone(), value);
+        }
+        for oscillator in 1..=3 {
+            // The schema already contains the new defaults. Check the original
+            // file so older patches with an oscillator source keep their sound.
+            if !params.contains_key(&format!("osc_fm_source_{oscillator}")) {
+                state.params.remove(&format!("osc_fm_source_{oscillator}"));
+                crate::restore_fm_source(&mut state, "", oscillator);
+            }
+            let sine = format!("osc_ring_sine_{oscillator}");
+            let has_ring_route = (1..=crate::ultra_params::MODULATION_ROUTE_COUNT).any(|route| {
+                params.get(&format!("mod_target_{route}"))
+                    .and_then(|target| target["i32"].as_u64()) == Some(29 + oscillator as u64)
+            });
+            if !params.contains_key(&sine)
+                && (params.contains_key(&format!("osc_ring_amount_{oscillator}"))
+                    || params.contains_key(&format!("osc_ring_source_{oscillator}"))
+                    || has_ring_route)
+            {
+                state.params.insert(sine, nih_plug::wrapper::state::ParamValue::Bool(false));
+            }
+            crate::restore_transform_defaults(&mut state, |id| format!("engine_{id}_{oscillator}"));
         }
         if let Some(fields) = value.get("fields") {
             for (id, encoded) in fields.as_object().ok_or("Invalid Color Distortion Original patch fields")? {
@@ -601,12 +661,31 @@ mod tests {
     }
 
     #[test]
+    fn legacy_fm_keeps_both_inputs_including_envelope_routes() {
+        let schema = StateSchema::new();
+        let state = schema.decode(&json!({"params": {
+            "fm_depth_1": {"f32": 345.},
+            "mod_target_1": {"i32": 38},
+            "fm_depth_4": {"f32": -125.},
+            "osc_fm_source_3": {"i32": 1}
+        }})).unwrap();
+        let params = serde_json::to_value(&state.params).unwrap();
+        assert_eq!(params["osc_fm_source_1"], json!({"i32": 1}));
+        assert_eq!(params["osc_fm_source_2"], json!({"i32": 0}));
+        assert_eq!(params["osc_fm_source_3"], json!({"i32": 1}));
+        assert_eq!(params["fm_depth_1"], json!({"f32": 345.}));
+    }
+
+    #[test]
     fn whole_instrument_presets_ignore_removed_color_map_and_vision_parameters() {
         let schema = StateSchema::new();
         let legacy = json!({
             "version": "0.2.15",
             "params": {
                 "engine_color_order_1": {"i32": 2},
+                "engine_cnot_toggle_ui_1": {"bool": true},
+                "engine_transform_knobs_1": {"bool": true},
+                "engine_cnot_1": {"f32": 0.4},
                 "engine_palette_enabled_1": {"bool": true},
                 "engine_palette_r_2": {"i32": 0xA1B2C3},
                 "engine_palette_g_3": {"i32": 0xFFFFFF},
@@ -619,6 +698,12 @@ mod tests {
         let loaded = schema.decode(&legacy).unwrap();
         let params = serde_json::to_value(&loaded.params).unwrap();
         assert_eq!(params["engine_color_order_1"], json!({"i32": 2}));
+        assert!(!loaded.params.contains_key("engine_cnot_toggle_ui_1"));
+        assert_eq!(params["engine_transform_knobs_1"], json!({"bool": true}));
+        assert!(matches!(
+            loaded.params["engine_cnot_1"],
+            nih_plug::wrapper::state::ParamValue::F32(value) if value == 0.4
+        ));
         assert!(!loaded
             .params
             .keys()
@@ -632,6 +717,106 @@ mod tests {
     }
 
     #[test]
+    fn old_spectral_patches_retain_banks_and_routes() {
+        let schema = StateSchema::new();
+        for mode in ["filter_surprise", "filter_thermal", "filter_gravity", "filter_temporal"] {
+            let mut legacy = json!({"params": {
+                "filter_enabled_1": {"bool": true},
+                "filter_cutoff_1": {"f32": 3200.0},
+                "filter_surprise_2": {"bool": false},
+                "filter_enabled_2": {"bool": true},
+                "filter_comb_2": {"bool": true},
+                "surprise_focus_1": {"f32": 0.4},
+                "thermal_mix_2": {"f32": 0.5},
+                "gravity_attack_1": {"f32": 0.2},
+                "temporal_window_1": {"i32": 1},
+                "mod_source_1": {"i32": 3},
+                "mod_target_1": {"i32": 4},
+                "mod_spectral_target_1": {"i32": 72},
+                "mod_target_2": {"i32": 25},
+                "mod_spectral_target_2": {"i32": 0}
+            }});
+            legacy["params"][format!("{mode}_1")] = json!({"bool": true});
+            let patch = schema.decode(&legacy).unwrap();
+            let p = serde_json::to_value(&patch.params).unwrap();
+            assert_eq!(p["filter_enabled_1"], json!({"bool": true}));
+            assert_eq!(p[format!("{mode}_1")], json!({"bool": true}));
+            assert_eq!(p["surprise_focus_1"], json!({"f32": 0.4f32}));
+            assert_eq!(p["thermal_mix_2"], json!({"f32": 0.5}));
+            assert_eq!(p["gravity_attack_1"], json!({"f32": 0.2f32}));
+            assert_eq!(p["temporal_window_1"], json!({"i32": 1}));
+            assert_eq!(p["mod_spectral_target_1"], json!({"i32": 72}));
+            assert_eq!(p["filter_cutoff_1"], json!({"f32": 3200.0}));
+            assert_eq!(p["filter_enabled_2"], json!({"bool": true}));
+            assert_eq!(p["filter_comb_2"], json!({"bool": true}));
+            assert_eq!(p["filter_wet_2"], json!({"f32": 1.0}));
+            assert_eq!(p["mod_source_1"], json!({"i32": 3}));
+            assert_eq!(p["mod_target_1"], json!({"i32": 4}));
+            assert_eq!(p["mod_circuit_target_1"], json!({"i32": 0}));
+            assert_eq!(p["mod_target_2"], json!({"i32": 25}));
+            assert!(patch.params.keys().eq(schema.defaults.params.keys()));
+        }
+        for unknown in [
+            "thermal_window_3",
+            "filter_gravity_3",
+            "surprise_typo_1",
+            "mod_spectral_target_17",
+        ] {
+            let mut invalid = json!({"params": {}});
+            invalid["params"][unknown] = json!({"i32": 1});
+            assert!(schema.decode(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn rack_migration_is_slot_scoped_and_supplies_every_missing_circuit_default() {
+        let schema = StateSchema::new();
+        let mut state: PluginState = serde_json::from_value(json!({
+            "version": "0.9.0", "fields": {}, "params": {
+                "b_u2_filter_enabled_2": {"bool": true},
+                "b_u2_filter_temporal_2": {"bool": true},
+                "b_u2_temporal_window_2": {"i32": 1},
+                "b_u2_filter_circuit_1": {"i32": 3},
+                "b_u2_filter_oversample_1": {"bool": false},
+                "b_u2_circuit_value_1_3_1": {"f32": 401.0},
+                "b_u2_mod_circuit_target_16": {"i32": 121},
+                "b_u2_mod_midi_pitch_source_16": {"i32": 3},
+                "h1_temporal_window_2": {"i32": 1},
+                "u2_filter_temporal_2": {"bool": true}
+            }
+        }))
+        .unwrap();
+        crate::restore_ultra_transform_defaults(&mut state, "b_u2_");
+        let p = serde_json::to_value(&state.params).unwrap();
+        assert_eq!(p["b_u2_filter_enabled_2"], json!({"bool": true}));
+        assert_eq!(p["b_u2_temporal_window_2"], json!({"i32": 1}));
+        assert_eq!(p["b_u2_filter_temporal_2"], json!({"bool": true}));
+        assert_eq!(p["b_u2_filter_surprise_1"], json!({"bool": false}));
+        assert_eq!(p["b_u2_mod_spectral_target_16"], json!({"i32": 0}));
+        assert_eq!(p["h1_temporal_window_2"], json!({"i32": 1}));
+        assert_eq!(p["u2_filter_temporal_2"], json!({"bool": true}));
+        assert_eq!(p["b_u2_filter_circuit_1"], json!({"i32": 3}));
+        assert_eq!(p["b_u2_filter_oversample_1"], json!({"bool": false}));
+        assert_eq!(p["b_u2_filter_circuit_2"], json!({"i32": 0}));
+        assert_eq!(p["b_u2_filter_oversample_2"], json!({"bool": true}));
+        assert_eq!(p["b_u2_circuit_value_1_3_1"], json!({"f32": 401.0}));
+        assert_eq!(p["b_u2_mod_circuit_target_16"], json!({"i32": 121}));
+        assert_eq!(p["b_u2_mod_midi_pitch_source_16"], json!({"i32": 3}));
+        assert_eq!(p["b_u2_mod_midi_pitch_source_1"], json!({"i32": 0}));
+        for (id, default) in &schema.defaults.params {
+            if id.starts_with("circuit_value_") && id != "circuit_value_1_3_1" {
+                assert_eq!(
+                    p[format!("b_u2_{id}")],
+                    serde_json::to_value(default).unwrap(),
+                    "{id}"
+                );
+            }
+        }
+        crate::restore_ultra_transform_defaults(&mut state, "b_u2_");
+        assert_eq!(p, serde_json::to_value(&state.params).unwrap());
+    }
+
+    #[test]
     fn user_patch_round_trip_preserves_parameters_and_name() {
         let directory = TestDirectory::new();
         let mut library = Library::with_directory(&[], Some(directory.0.clone()));
@@ -642,25 +827,36 @@ mod tests {
                     "osc_trigger_1": {"i32": 1},
                     "engine_voice_limit_1": {"i32": 1},
                     "engine_palette21_1": {"bool": true},
+                    "engine_icosik_1": {"bool": true},
+                    "engine_icosik_2": {"bool": true},
+                    "engine_icosik_amount_2": {"f32": 0.25},
                     "engine_palette21_3": {"bool": true},
                     "engine_octave_down_2": {"bool": true},
+                    "engine_transpose_3": {"i32": 7},
                     "engine_fw_n1_op_2": {"i32": 5},
                     "osc_ring_amount_3": {"f32": 0.43},
+                    "osc_ring_sine_1": {"bool": true},
+                    "osc_ring_rate_1": {"f32": 4.0},
                     "mod_source_7": {"i32": 3},
                     "filter_order": {"i32": 2},
                 },
             }))
             .unwrap();
         let expected_params = serde_json::to_value(&state.params).unwrap();
+        assert_eq!(expected_params["osc_ring_sine_3"], json!({"bool": false}));
+        assert_eq!(expected_params["osc_ring_sine_1"], json!({"bool": true}));
+        assert_eq!(expected_params["osc_ring_rate_1"], json!({"f32": 4.0}));
         assert_eq!(expected_params["engine_palette21_1"], json!({"bool": true}));
+        assert_eq!(expected_params["engine_icosik_amount_1"], json!({"f32": 1.0}));
+        assert_eq!(expected_params["engine_icosik_amount_2"], json!({"f32": 0.25}));
         assert_eq!(
             expected_params["engine_palette21_2"],
             json!({"bool": false})
         );
         assert_eq!(expected_params["engine_palette21_3"], json!({"bool": true}));
         for oscillator in 1..=3 {
-            let id = format!("engine_octave_down_{oscillator}");
-            assert_eq!(expected_params[&id], json!({"bool": oscillator == 2}));
+            let id = format!("engine_transpose_{oscillator}");
+            assert_eq!(expected_params[&id], json!({"f32": match oscillator { 2 => -12.0, 3 => 7.0, _ => 0.0 }}));
         }
         let gui = TestContext(RwLock::new(state));
         library

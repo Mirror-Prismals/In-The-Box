@@ -217,7 +217,7 @@ pub struct Processor {
     lab_clip: ifs_dsp::lab_clip::Output,
     moth_output: ifs_dsp::moth_output::MothOutput,
     palette21_amount: f64,
-    octave_down: bool,
+    pitch_scale: f64,
     firmware: ifs_dsp::firmware::Firmware,
     sr: f64,
     cur: Params,
@@ -268,7 +268,7 @@ impl Processor {
             lab_clip: ifs_dsp::lab_clip::Output::default(),
             moth_output: ifs_dsp::moth_output::MothOutput::default(),
             palette21_amount: 0.0,
-            octave_down: false,
+            pitch_scale: 1.0,
             firmware: ifs_dsp::firmware::Firmware::default(),
             sr,
             cur: Params::default(),
@@ -310,7 +310,7 @@ impl Processor {
         let mut moth_output = self.moth_output.clone();
         moth_output.reset();
         let palette21_amount = self.palette21_amount;
-        let octave_down = self.octave_down;
+        let pitch_scale = self.pitch_scale;
         let mut firmware = self.firmware.clone();
         firmware.reset();
         *self = Self::new(self.sr, p);
@@ -322,7 +322,7 @@ impl Processor {
         self.lab_clip = lab_clip;
         self.moth_output = moth_output;
         self.palette21_amount = palette21_amount;
-        self.octave_down = octave_down;
+        self.pitch_scale = pitch_scale;
         self.firmware = firmware;
     }
     /// Changes the color mapping without discarding circuit or filter history.
@@ -373,8 +373,8 @@ impl Processor {
         self.palette21_amount = valid(f64::from(amount), self.palette21_amount, 0.0, 1.0);
     }
 
-    pub fn set_octave_down(&mut self, enabled: bool) {
-        self.octave_down = enabled;
+    pub(crate) fn set_pitch_scale(&mut self, scale: f64) {
+        self.pitch_scale = scale;
     }
     /// A glissando holds each semitone at its exact rate until the next step.
     pub(crate) fn set_stepped_rate(&mut self, rate: f64) {
@@ -449,7 +449,7 @@ impl Processor {
         };
         self.code = if input == 0.0 { 0x800000 } else { sample_code(input) };
         let rate = (self.cur.rate + fm_hz).clamp(2.0, 2000.0);
-        let rate = if self.octave_down { rate * 0.5 } else { rate };
+        let rate = (rate * self.pitch_scale).min(2000.0);
         if self.dyn_output.needs_source_frame() {
             let instantaneous = Params {
                 rate,
@@ -884,7 +884,7 @@ mod ultra_fm_tests {
         let lower = Params { rate: base.rate * 0.5, ..base };
         let mut octave = Processor::new(48000.0, base);
         let mut reference = Processor::new(48000.0, lower);
-        octave.set_octave_down(true);
+        octave.set_pitch_scale(0.5);
         for processor in [&mut octave, &mut reference] {
             processor.reset_moth_mode(2);
         }

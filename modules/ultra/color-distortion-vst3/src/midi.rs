@@ -1,5 +1,4 @@
 //! Desktop adapter for the shared, allocation-free MIDI/MPE controller.
-#[cfg(test)]
 use super::SynthesisMode;
 use super::{blend_engines, ColorEngine, Controls, EngineSettings};
 use crate::ultra::EngineMod;
@@ -401,6 +400,11 @@ impl MidiEngine {
     pub fn active_notes(&self) -> usize {
         self.controller.active_notes()
     }
+    pub fn effective_feedback(&self, mode: SynthesisMode) -> Option<f32> {
+        self.controller.latest_voice()
+            .and_then(|slot| self.voices[slot].modulated_feedback(mode))
+    }
+
     pub fn effective_output_level(&self) -> Option<f32> {
         if self.shaped_output {
             Some(
@@ -417,9 +421,13 @@ impl MidiEngine {
         }
     }
     pub fn latest_rate(&self, controls: &Controls) -> Option<f32> {
+        self.latest_rate_with_scale(controls, controls.pitch_scale())
+    }
+
+    pub(crate) fn latest_rate_with_scale(&self, controls: &Controls, scale: f64) -> Option<f32> {
         self.controller
             .latest_rate(&self.config(controls))
-            .map(|rate| rate as f32 * controls.octave_scale())
+            .map(|rate| controls.pitched_rate_with_scale(rate as f32, self.sample_rate, scale))
     }
     pub fn keyboard_range(&self, controls: &Controls) -> (u8, u8) {
         self.controller.keyboard_range(&self.config(controls))

@@ -216,6 +216,7 @@ fn free_process_remains_exact_with_midi_events_present() {
 #[test]
 fn host_metadata_matches_the_compiled_variant_and_exposes_midi() {
     use crate::ultra::ColorDistortionUltra;
+    assert_eq!(ColorDistortionUltra::VENDOR, "Mirror Prismals");
     if cfg!(feature = "midi-instrument") {
         assert_eq!(ColorDistortionUltra::NAME, "Color Distortion Original (midi)");
         assert_eq!(ColorDistortionUltra::VST3_CLASS_ID, *b"MiraClrUltraMid1");
@@ -225,7 +226,7 @@ fn host_metadata_matches_the_compiled_variant_and_exposes_midi() {
     }
     assert_eq!(InterferenceFeedback::MIDI_INPUT, MidiConfig::MidiCCs);
     if cfg!(feature = "midi-instrument") {
-        assert_eq!(InterferenceFeedback::NAME, "Color Distortion (midi)");
+        assert_eq!(InterferenceFeedback::NAME, "Color Distortion Original (midi)");
         assert_eq!(InterferenceFeedback::VST3_CLASS_ID, *b"MiraColorMidi001");
         assert!(InterferenceFeedback::VST3_SUBCATEGORIES.contains(&Vst3SubCategory::Instrument));
         assert!(InterferenceFeedback::AUDIO_IO_LAYOUTS
@@ -234,7 +235,7 @@ fn host_metadata_matches_the_compiled_variant_and_exposes_midi() {
                 |layout| layout.main_input_channels.is_none() && !layout.aux_input_ports.is_empty()
             ));
     } else {
-        assert_eq!(InterferenceFeedback::NAME, "Color Distortion (audio)");
+        assert_eq!(InterferenceFeedback::NAME, "Color Distortion Original (audio)");
         assert_eq!(InterferenceFeedback::VST3_CLASS_ID, *b"MiraColorDist001");
         assert!(InterferenceFeedback::VST3_SUBCATEGORIES.contains(&Vst3SubCategory::Fx));
         assert!(!InterferenceFeedback::VST3_SUBCATEGORIES.contains(&Vst3SubCategory::Instrument));

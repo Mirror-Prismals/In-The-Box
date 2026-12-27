@@ -109,6 +109,176 @@ fn input(n: usize) -> [f32; 2] {
 }
 
 #[test]
+fn midi_pitch_drives_feedback_and_tracks_the_latest_voice_and_bend() {
+    let mut c = controls(SynthesisMode::Original, 1, true);
+    c.oscillators[1].trigger = IntParam::new("Trigger", 2, IntRange::Linear { min: 0, max: 2 });
+    c.oscillators[2].trigger = IntParam::new("Trigger", 0, IntRange::Linear { min: 0, max: 2 });
+    let route = &c.routes[0];
+    unsafe {
+        route.midi_pitch_source.as_ptr().set_normalized_value(route.midi_pitch_source.preview_normalized(1));
+        route.target.as_ptr().set_normalized_value(route.target.preview_normalized(2));
+        route.amount.as_ptr().set_normalized_value(route.amount.preview_normalized(0.5));
+    }
+    let mut runtime = Runtime::new(48000., &c);
+    let display = UltraDisplay::default();
+    display.engines[0].open.store(true, Ordering::Relaxed);
+    let settings = runtime.begin_span(&c, &display);
+    let base = c.oscillators[0].engine.feedback.value();
+    for note in [36, 69, 81] {
+        runtime.handle(note_on(note), &c);
+        runtime.frame_prepared([0.; 2], &c, &settings, 120.);
+        runtime.publish(&c, &display);
+        let expected = note as f32 / 127.;
+        let pitch = runtime.sources[MIDI_PITCH_START - 1];
+        assert!((pitch - expected).abs() < 1e-6);
+        assert_eq!(runtime.rack_signals[RACK_MIDI_PITCH], pitch);
+        assert_eq!(runtime.sources[MIDI_PITCH_START..], [0.; 2]);
+        let feedback = display.engines[0].live_feedback().unwrap();
+        assert!((feedback - (base + 0.5 * expected).min(1.)).abs() < 1e-6);
+        assert_eq!(c.oscillators[0].engine.feedback.value(), base);
+    }
+    runtime.handle(NoteEvent::MidiPitchBend { timing: 0, channel: 0, value: 1. }, &c);
+    runtime.frame_prepared([0.; 2], &c, &settings, 120.);
+    assert!((runtime.sources[MIDI_PITCH_START - 1] - 83. / 127.).abs() < 1e-6);
+    runtime.reset(&c);
+    runtime.frame_prepared([0.; 2], &c, &settings, 120.);
+    assert_eq!(runtime.sources[MIDI_PITCH_START - 1], 0.);
+}
+
+#[test]
+fn pitch_bend_is_independent_of_the_saved_rate_in_each_trigger_mode() {
+    for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
+        for trigger in 0..=2 {
+            let c = controls(mode, trigger, true);
+            let mut runtime = Runtime::new(48000., &c);
+            for (i, steps) in [-12.0, 7.5, 12.0].into_iter().enumerate() {
+                let param = &c.oscillators[i].engine.transpose;
+                unsafe {
+                    param
+                        .as_ptr()
+                        .set_normalized_value(param.preview_normalized(steps));
+                }
+            }
+            let settings = runtime.prepare_span(&c);
+            for (i, steps) in [-12.0, 7.5, 12.0].into_iter().enumerate() {
+                let engine = &c.oscillators[i].engine;
+                let ratio = (f64::from(steps) / 12.).exp2();
+                assert_eq!(settings.engines[i].pitch_scale, ratio);
+                assert_eq!(
+                    settings.engines[i].original.rate,
+                    f64::from(engine.rate.value())
+                );
+                assert_eq!(
+                    settings.engines[i].su3.rate,
+                    f64::from(engine.su3_rate.value())
+                );
+            }
+            if trigger == 1 {
+                runtime.handle(note_on(69), &c);
+                for (i, steps) in [-12.0, 7.5, 12.0].into_iter().enumerate() {
+                    let actual = runtime.lanes[i]
+                        .midi
+                        .latest_rate(&c.oscillators[i].engine)
+                        .unwrap();
+                    let expected = 440. * (steps as f32 / 12.).exp2();
+                    assert!((actual - expected).abs() < 0.001);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn envelope_pitch_bend_matches_manual_pitch_in_all_trigger_modes() {
+    for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
+        for trigger in 0..=2 {
+            let mut mapped = controls(mode, trigger, false);
+            let manual = controls(mode, trigger, false);
+            let route = &mut mapped.routes[0];
+            unsafe {
+                route.source.as_ptr().set_normalized_value(route.source.preview_normalized(1));
+                route.pitch_bend_target.as_ptr().set_normalized_value(route.pitch_bend_target.preview_normalized(1));
+                route.amount.as_ptr().set_normalized_value(route.amount.preview_normalized(0.25));
+            }
+            let mut a = Runtime::new(48000., &mapped);
+            let mut b = Runtime::new(48000., &manual);
+            a.handle(note_on(69), &mapped);
+            b.handle(note_on(69), &manual);
+            let settings = a.prepare_span(&mapped);
+            let mut reference = b.prepare_span(&manual);
+            let display = UltraDisplay::default();
+            display.engines[0].open.store(true, Ordering::Relaxed);
+            for n in 0..500 {
+                let x = input(n);
+                let output = a.frame_prepared(x, &mapped, &settings, 120.);
+                let semitones = a.sources[0] * 12.;
+                // The manual dial rounds to cents. Use the exact envelope value
+                // for the reference processor to isolate the pitch ratio.
+                reference.engines[0].pitch_scale = pitch_ratio(semitones);
+                assert_eq!(output, b.frame_prepared(x, &manual, &reference, 120.));
+            }
+            a.publish(&mapped, &display);
+            let bend = a.sources[0] * 12.;
+            assert_eq!(display.engines[0].live_pitch(), Some(bend));
+            assert!(bend > 11.9);
+            assert_eq!(mapped.oscillators[0].engine.transpose.value(), 0.);
+            if trigger == 1 {
+                let hz = f32::from_bits(display.engines[0].midi_rate.load(Ordering::Relaxed));
+                assert!((hz - 440. * pitch_ratio(bend) as f32).abs() < 0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn all_pass_dry_wet_blends_a_single_oscillator_without_a_second_send() {
+    let render = |wet: f32| {
+        let c = controls(SynthesisMode::Original, 0, false);
+        let route = &c.oscillators[0].route;
+        let filter = &c.filters[0];
+        unsafe {
+            route.as_ptr().set_normalized_value(route.preview_normalized(1));
+            filter.enabled.as_ptr().set_normalized_value(1.);
+            filter.all_pass.as_ptr().set_normalized_value(1.);
+            filter.wet.as_ptr().set_normalized_value(wet);
+        }
+        let mut runtime = Runtime::new(48000., &c);
+        let settings = runtime.prepare_span(&c);
+        (0..2048)
+            .map(|n| runtime.frame_prepared(input(n), &c, &settings, 120.))
+            .collect::<Vec<_>>()
+    };
+    let [dry, half, wet] = [0., 0.5, 1.].map(render);
+    assert_ne!(wet, dry);
+    for i in 0..dry.len() {
+        for ch in 0..2 {
+            assert!((half[i][ch] - (dry[i][ch] + wet[i][ch]) * 0.5).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn cnot_changes_partial_blends_but_not_full_su3() {
+    for blend in [0.5, 1.] {
+        let mut c = controls(SynthesisMode::Su3, 0, false);
+        let engine = Arc::get_mut(&mut c.oscillators[0].engine).unwrap();
+        engine.engine_blend = f("Blend", blend, 0., 1.);
+        let mut on = Runtime::new(48000., &c);
+        let on_settings = on.prepare_span(&c);
+        unsafe { c.oscillators[0].engine.cnot.as_ptr().set_normalized_value(0.); }
+        let mut off = Runtime::new(48000., &c);
+        let off_settings = off.prepare_span(&c);
+        let mut differs = false;
+        for n in 0..2048 {
+            let a = on.frame_prepared(input(n), &c, &on_settings, 120.);
+            let b = off.frame_prepared(input(n), &c, &off_settings, 120.);
+            differs |= a != b;
+        }
+        assert_eq!(differs, blend < 1.);
+    }
+}
+
+#[test]
 fn original_and_su3_are_sample_exact_without_ultra_processing() {
     for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
         for sample_rate in [44100.0, 48000.0, 96000.0] {
@@ -199,11 +369,52 @@ fn lock_accepts_every_midi_key_and_ignores_key_tuning_and_bend() {
 }
 
 #[test]
+fn sine_fm_changes_only_the_destination_and_does_not_need_a_source_oscillator() {
+    for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
+        let clean = controls(mode, 0, false);
+        let mut driven = controls(mode, 0, false);
+        driven.oscillators[0].fm_amount = f("Amount", 80., 0., 4000.);
+        let mut reference = Runtime::new(48000., &clean);
+        let mut target = Runtime::new(48000., &driven);
+        let mut changed = false;
+        for n in 0..4096 {
+            reference.frame(input(n), &clean, 120.);
+            target.frame(input(n), &driven, 120.);
+            changed |= target.previous[0] != reference.previous[0];
+            assert_eq!(target.previous[1..], reference.previous[1..]);
+        }
+        assert!(changed);
+        assert_eq!(target.fm, [0.; 6]);
+    }
+}
+
+#[test]
+fn dual_fm_preserves_the_sum_of_the_original_two_connections() {
+    let mut c = controls(SynthesisMode::Original, 0, true);
+    c.oscillators[1].fm_source = IntParam::new("Both", 0, IntRange::Linear { min: 0, max: 3 });
+    c.fm[0].depth = f("A to B", 400., -4000., 4000.);
+    c.fm[5].depth = f("C to B", -230., -4000., 4000.);
+    let mut runtime = Runtime::new(48000., &c);
+    for n in 0..2048 {
+        let previous = runtime.previous;
+        runtime.frame(input(n), &c, 120.);
+        let expected = (previous[0][0] + previous[0][1]) * 0.5 * runtime.fm[0]
+            + (previous[2][0] + previous[2][1]) * 0.5 * runtime.fm[5];
+        assert_eq!(runtime.lanes[1].free.modulation.fm_hz, expected);
+    }
+    assert!(runtime.fm[0] > 390. && runtime.fm[5] < -220.);
+}
+
+#[test]
 fn every_fm_connection_changes_only_its_destination_engine() {
     let directions = [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
     for (connection, (source, destination)) in directions.into_iter().enumerate() {
         let clean = controls(SynthesisMode::Original, 0, true);
         let mut modulated = controls(SynthesisMode::Original, 0, true);
+        modulated.oscillators[destination].fm_source = IntParam::new(
+            "FM", if source < destination { 2 + source as i32 } else { 1 + source as i32 },
+            IntRange::Linear { min: 0, max: 3 },
+        );
         modulated.fm[connection].depth = f("FM", 1800.0, -4000.0, 4000.0);
         let mut reference = Runtime::new(48000.0, &clean);
         let mut target = Runtime::new(48000.0, &modulated);
@@ -294,7 +505,7 @@ fn automation_ids_and_parameter_storage_are_independent_for_all_three_banks() {
 fn audio_midi_and_reset_paths_do_not_allocate() {
     let c = controls(SynthesisMode::Su3, 2, true);
     let mut plugin = ColorDistortionUltra {
-        prediction_clock: Default::default(),
+        transport_clock: Default::default(),
         controls: Arc::new(c),
         display: Arc::new(UltraDisplay::default()),
         runtime: Box::new(Runtime::new(

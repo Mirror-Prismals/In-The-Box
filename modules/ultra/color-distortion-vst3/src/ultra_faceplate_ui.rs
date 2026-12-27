@@ -7,15 +7,15 @@ use ifs_dsp::{ColorEncoding, ColorOrder};
 use nih_plug::prelude::*;
 use std::sync::atomic::Ordering;
 
-const SWITCH_X: [f32; 4] = [77., 161., 245., 329.];
+const SWITCH_X: [f32; 3] = [77., 161., 245.];
 const CONTROL_X: [f32; 3] = [77., 203., 329.];
 const MODE_X: [f32; 4] = [525., 655., 785., 915.];
 const DIAL: f32 = CLASSIC_KNOB_DIAMETER;
 const DIAL_LABEL_OFFSET: f32 = 62.;
 const ENGINE_ROW: f32 = 237.;
 const SECONDARY_ROW: f32 = 373.;
-const SU3_ROW: f32 = 509.;
-const TRANSFORM_ROW: f32 = 645.;
+const OUTPUT_ROW: f32 = 509.;
+pub(crate) const COLOR_DIAL_SCALE: f32 = 0.62;
 const MODE_ROW: f32 = 190.;
 const LENS_CENTER: (f32, f32) = (720., 490.);
 
@@ -34,7 +34,7 @@ pub(super) fn draw(
     let notes = display.midi_notes.load(Ordering::Relaxed);
     let pitch = f32::from_bits(display.midi_rate.load(Ordering::Relaxed));
     let live_output = display.live_output_level();
-    let octave = if midi { 1. } else { controls.octave_scale() };
+    let sample_rate = display.sample_rate.load(Ordering::Relaxed) as f32;
     draw_display(&painter, surface, state);
     let panel = Faceplate {
         ui,
@@ -51,14 +51,19 @@ pub(super) fn draw(
         "ON",
         "Enable per-note pitch bend, pressure and CC74.",
     );
-    panel.switch(
-        (SWITCH_X[1], 105.),
-        "OCTAVE",
-        &controls.octave_down,
-        "OCT 0",
-        "OCT −1",
-        "Lower this oscillator by one octave, including MIDI and Lock.",
+    let pitch_range = modulation.and_then(|(routing, bank)| {
+        routing.knob_range(crate::ultra_params::PITCH_BEND_START + bank)
+    });
+    let pitch_bend = panel.pitch_bend(
+        (SWITCH_X[1], 105.), controls, display.live_pitch().filter(|_| pitch_range.is_none()),
     );
+    if let Some(range) = pitch_range {
+        let base = controls.transpose.preview_normalized(controls.pitch_semitones());
+        range.draw(panel.ui, &pitch_bend, &controls.transpose, base);
+    }
+    if let Some((routing, bank)) = modulation {
+        routing.knob_destination(panel.ui, &pitch_bend, crate::ultra_params::PITCH_BEND_START + bank);
+    }
     panel.switch(
         (SWITCH_X[2], 105.),
         "BYPASS",
@@ -67,19 +72,9 @@ pub(super) fn draw(
         "ON",
         "Bypass this oscillator’s engine.",
     );
-    if !su3 {
-        panel.switch(
-            (SWITCH_X[3], 105.),
-            "CNOT CONTROL",
-            &controls.cnot_toggle_ui,
-            "KNOB",
-            "TOGGLE",
-            "Switch CNOT between a continuous knob and an on/off control.",
-        );
-    }
     panel.switch(
-        (450., 105.), "TRANSFORM CONTROL", &controls.transform_knobs, "TOGGLES", "MIX KNOBS",
-        "Choose round on/off controls or continuous blend knobs for SU(3), 8D, 21 Colors and Subhex.",
+        (329., 105.), "TRANSFORM CONTROL", &controls.transform_knobs, "TOGGLES", "MIX KNOBS",
+        "Choose toggles or mix knobs for CNOT, ICOSIK, SU(3), 8D, 21 Colors and Subhex.",
     );
 
     let rate_mode =
@@ -120,6 +115,16 @@ pub(super) fn draw(
         if voices != controls.voice_limit.value() {
             set(setter, &controls.voice_limit, voices);
         }
+        if let Some((routing, bank)) = modulation.filter(|_| midi) {
+            panel.ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(surface.rect(116., ENGINE_ROW - DIAL_LABEL_OFFSET - 10., 20., 20.))
+                    .id_salt("midi-pitch-source"),
+                |ui| {
+                    routing.source(ui, crate::ultra_params::MIDI_PITCH_START + bank);
+                },
+            );
+        }
         let low = display.midi_min_note.load(Ordering::Relaxed).min(127) as u8;
         let high = display.midi_max_note.load(Ordering::Relaxed).min(127) as u8;
         panel.text(
@@ -146,7 +151,20 @@ pub(super) fn draw(
         )
     };
     let start = modulation.map(|(routing, bank)| (routing, 1 + bank * 8));
-    let rate_live = midi.then_some(if notes > 0 { pitch } else { 0. });
+    let ranges: [_; 7] = std::array::from_fn(|offset| {
+        start.and_then(|(routing, base)| routing.knob_range(base + offset))
+    });
+    let live = |offset: usize, param: &FloatParam| {
+        start.and_then(|(routing, base)| routing.display.live_value(base + offset, param))
+            .filter(|_| ranges[offset].is_none())
+    };
+    let rate_offset = start.and_then(|(routing, base)| routing.display.live_offset(base))
+        .filter(|_| ranges[0].is_none());
+    let rate_live = if midi {
+        Some(if notes > 0 { pitch * (rate_offset.unwrap_or(0.) * 8.).exp2() } else { 0. })
+    } else {
+        rate_offset.map(|offset| rate.value() * (offset * 8.).exp2())
+    };
     let rate_response = panel.continuous(
         (CONTROL_X[0], ENGINE_ROW),
         "CIRCUIT RATE",
@@ -157,7 +175,13 @@ pub(super) fn draw(
             if midi && notes == 0 {
                 "WAITING FOR NOTE".into()
             } else {
-                format!("{:.1} Hz", value * octave)
+                let hz = if midi {
+                    value
+                } else {
+                    let scale = display.live_pitch().filter(|_| pitch_range.is_none()).map_or_else(|| controls.pitch_scale(), crate::pitch_ratio);
+                    controls.pitched_rate_with_scale(value, sample_rate, scale)
+                };
+                format!("{hz:.1} Hz")
             }
         },
     );
@@ -165,96 +189,84 @@ pub(super) fn draw(
         (CONTROL_X[1], ENGINE_ROW),
         "FEEDBACK",
         feedback,
-        None,
+        display.live_feedback().filter(|_| ranges[1].is_none()),
         true,
         percent,
     );
-    let mix_position = (CONTROL_X[2], ENGINE_ROW);
-    let mix_response = if su3 {
-        panel.continuous(
-            mix_position,
-            "SU3 MIXING",
-            &controls.su3_mix,
-            None,
-            true,
-            percent,
-        )
-    } else if controls.cnot_toggle_ui.value() {
-        let value = controls.cnot.unmodulated_plain_value();
-        let response = panel.round_toggle(mix_position, "CNOT", value);
-        if response.clicked() {
-            set(setter, &controls.cnot, if value >= 0.5 { 0. } else { 1. });
-        }
-        response
-    } else {
-        panel.continuous(mix_position, "CNOT", &controls.cnot, None, true, percent)
-    };
+    let mix_offset = start.and_then(|(routing, base)| routing.display.live_offset(base + 2));
+    panel.engine_mixing((CONTROL_X[2], ENGINE_ROW), controls, start, mix_offset);
     let level_response = panel.continuous(
-        (CONTROL_X[1], SECONDARY_ROW),
+        (CONTROL_X[2], OUTPUT_ROW),
         "OUTPUT",
         level,
-        live_output,
+        live_output.filter(|_| ranges[6].is_none()),
         true,
         percent,
     );
     let wet_response = panel.continuous(
-        (CONTROL_X[0], SECONDARY_ROW),
+        (CONTROL_X[1], OUTPUT_ROW),
         "DRY / WET",
         wet,
-        None,
-        true,
-        percent,
-    );
-    let twist_response = panel.continuous(
-        (CONTROL_X[0], SU3_ROW),
-        "SU3 TWIST",
-        &controls.su3_twist,
-        None,
-        true,
-        |v| format!("{:+.1} %", v * 100.),
-    );
-    let drive_response = panel.continuous(
-        (CONTROL_X[1], SU3_ROW),
-        "SU3 INPUT",
-        &controls.su3_drive,
-        None,
+        live(5, wet),
         true,
         percent,
     );
     if let Some((routing, start)) = start {
-        for (offset, response) in [
-            (0, rate_response),
-            (1, feedback_response),
-            (2, mix_response),
-            (3, twist_response),
-            (4, drive_response),
-            (5, wet_response),
-            (6, level_response),
+        for (offset, param, response) in [
+            (0, rate, rate_response),
+            (1, feedback, feedback_response),
+            (5, wet, wet_response),
+            (6, level, level_response),
         ] {
+            if let Some(range) = ranges[offset] {
+                let base = if offset == 0 && midi && notes > 0 {
+                    param.preview_normalized(pitch)
+                } else {
+                    param.unmodulated_normalized_value()
+                };
+                range.draw(panel.ui, &response, param, base);
+            }
             routing.knob_destination(panel.ui, &response, start + offset);
         }
     }
-    let icosik = controls.icosik.value();
-    let color_mode = if icosik {
-        "COLOR: ICOSIK"
+    let twist_center = (CONTROL_X[2], SECONDARY_ROW);
+    let input_center = (CONTROL_X[0], OUTPUT_ROW);
+    let twist_label = |v: f32| format!("{:+.1} %", v * 100.);
+    if controls.effective_engine_blend() > 0. {
+        let twist = panel.continuous(
+            twist_center,
+            "SU3 TWIST",
+            &controls.su3_twist,
+            live(3, &controls.su3_twist),
+            true,
+            twist_label,
+        );
+        let drive = panel.continuous(
+            input_center,
+            "SU3 INPUT",
+            &controls.su3_drive,
+            live(4, &controls.su3_drive),
+            true,
+            percent,
+        );
+        if let Some((routing, start)) = start {
+            for (offset, param, response) in [
+                (3, &controls.su3_twist, twist),
+                (4, &controls.su3_drive, drive),
+            ] {
+                if let Some(range) = ranges[offset] {
+                    range.draw(panel.ui, &response, param, param.unmodulated_normalized_value());
+                }
+                routing.knob_destination(panel.ui, &response, start + offset);
+            }
+        }
     } else {
-        "COLOR: RGB"
-    };
-    if panel
-        .round_toggle(
-            (CONTROL_X[2], SECONDARY_ROW),
-            color_mode,
-            if icosik { 1. } else { 0. },
-        )
-        .on_hover_text("Switch the input, feedback, and output color encoding.")
-        .clicked()
-    {
-        set(setter, &controls.icosik, !icosik);
+        panel.disabled_dial(twist_center, "SU3 TWIST", &controls.su3_twist, twist_label);
+        panel.disabled_dial(input_center, "SU3 INPUT", &controls.su3_drive, percent);
     }
-
     let knob_mode = controls.transform_knobs.value();
     panel.transform(
-        (CONTROL_X[2], SU3_ROW),
+        (CONTROL_X[0], SECONDARY_ROW),
         "SU(3)",
         knob_mode,
         &controls.engine_blend,
@@ -262,26 +274,6 @@ pub(super) fn draw(
         SynthesisMode::Original,
         SynthesisMode::Su3,
     );
-    for (index, title, amount, gate) in [
-        (0, "8D", &controls.anna_amount, &controls.anna),
-        (
-            1,
-            "21 COLORS",
-            &controls.palette21_amount,
-            &controls.palette21,
-        ),
-        (2, "SUBHEX", &controls.subhex_amount, &controls.subhex),
-    ] {
-        panel.transform(
-            (CONTROL_X[index], TRANSFORM_ROW),
-            title,
-            knob_mode,
-            amount,
-            gate,
-            false,
-            true,
-        );
-    }
     panel.stepped(
         (MODE_X[0], MODE_ROW),
         "DYN",
@@ -324,6 +316,9 @@ pub(super) fn draw(
     );
 
     let mut input = controls.source.value();
+    let feed = modulation.map(|(routing, bank)| routing.audio_feed(bank));
+    let mut selected = feed.map_or(0, |p| p.value());
+    let names = crate::ultra_params::AUDIO_FEEDS;
     panel.ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(surface.rect(43., 716., 126., 28.))
@@ -336,7 +331,8 @@ pub(super) fn draw(
                 InputSource::Side => "SIDE",
             };
             egui::ComboBox::from_id_salt("input")
-                .selected_text(format!("INPUT  {}", name(input)))
+                .height(360.)
+                .selected_text(format!("INPUT  {}", if selected == 0 { name(input) } else { names[selected as usize] }))
                 .width(110.)
                 .show_ui(ui, |ui| {
                     for source in [
@@ -345,11 +341,23 @@ pub(super) fn draw(
                         InputSource::Right,
                         InputSource::Side,
                     ] {
-                        ui.selectable_value(&mut input, source, name(source));
+                        if ui.selectable_label(selected == 0 && input == source, name(source)).clicked() {
+                            selected = 0;
+                            input = source;
+                        }
+                    }
+                    if feed.is_some() {
+                        ui.separator();
+                        for (index, label) in names.iter().enumerate().skip(1) {
+                            ui.selectable_value(&mut selected, index as i32, *label);
+                        }
                     }
                 });
         },
     );
+    if let Some(feed) = feed {
+        if feed.value() != selected { set(setter, feed, selected); }
+    }
     if input != controls.source.value() {
         set(setter, &controls.source, input);
     }
@@ -368,7 +376,7 @@ pub(super) fn draw(
         display.reset_requested.store(true, Ordering::Relaxed);
         state
             .ribbon
-            .reset(state.snapshot.colors, controls.visual_rate() * octave);
+            .reset(state.snapshot.colors, controls.pitched_rate(controls.visual_rate(), sample_rate));
     }
     panel.text((350., 723.), "OUTPUT", 9., DIM);
     let meter = surface.rect(295., 733., 110., 4.);
@@ -384,6 +392,40 @@ pub(super) fn draw(
         1.,
         BRASS,
     );
+}
+
+pub(crate) fn draw_color_transforms(
+    ui: &mut egui::Ui,
+    controls: &Controls,
+    setter: Option<&ParamSetter>,
+) {
+    let surface = Surface {
+        origin: Pos2::ZERO,
+        scale: 1.,
+    };
+    let panel = Faceplate {
+        painter: ui.painter().clone(),
+        ui,
+        surface: &surface,
+        setter,
+    };
+    for (i, (title, amount, gate)) in [
+        ("ICOSIK", &controls.icosik_amount, &controls.icosik),
+        ("8D", &controls.anna_amount, &controls.anna),
+        ("21 COLORS", &controls.palette21_amount, &controls.palette21),
+        ("SUBHEX", &controls.subhex_amount, &controls.subhex),
+    ].into_iter().enumerate() {
+        panel.scaled_transform(
+            (crate::ultra_ui::SIDEBAR_CENTER + (i as f32 - 1.5) * 90., 460.),
+            title,
+            controls.transform_knobs.value(),
+            amount,
+            gate,
+            false,
+            true,
+            COLOR_DIAL_SCALE,
+        );
+    }
 }
 
 fn draw_display(p: &egui::Painter, s: &Surface, state: &UiState) {
@@ -557,6 +599,143 @@ impl Faceplate<'_, '_, '_> {
         }
     }
 
+    fn pitch_bend(&self, center: (f32, f32), controls: &Controls, live: Option<f32>) -> Response {
+        let size = Vec2::splat(48.);
+        let title = "PITCH BEND";
+        let response = self.interaction(center, size, title, Sense::click_and_drag());
+        let param = &controls.transpose;
+        let base = param.preview_normalized(controls.pitch_semitones());
+        let edited = self.edit_dial(&response, param, base, None);
+        if edited.is_some() && controls.octave_down.value() {
+            set(self.setter, &controls.octave_down, false);
+        }
+        let value = edited.map_or_else(
+            || live.unwrap_or_else(|| controls.pitch_semitones()),
+            |n| param.preview_plain(n),
+        );
+        self.artwork(
+            center,
+            size,
+            "stepped",
+            include_bytes!("../assets/ultra-stepped-knob.png"),
+        );
+        let point = self.surface.point(center.0, center.1);
+        let (sin, cos) = (225. - 270. * param.preview_normalized(value))
+            .to_radians()
+            .sin_cos();
+        let direction = Vec2::new(cos, -sin) * self.surface.scale;
+        self.painter.line_segment(
+            [point + direction * 8., point + direction * 14.],
+            Stroke::new(2. * self.surface.scale, IVORY),
+        );
+        self.text((center.0, center.1 - 29.), title, 9., IVORY);
+        self.text(
+            (center.0, center.1 + 28.),
+            &format!("{value:+.2} st"),
+            10.,
+            IVORY,
+        );
+        response.on_hover_text("Drag a modulation source here to bend pitch directly. Full depth spans 48 semitones. Shift-drag to fine tune. Double-click to center.")
+    }
+
+    fn engine_mixing(
+        &self,
+        center: (f32, f32),
+        controls: &Controls,
+        routing: Option<(&Routing<'_>, usize)>,
+        mix_offset: Option<f32>,
+    ) {
+        let blend = controls.effective_engine_blend();
+        let mixing = blend > 0.;
+        // Only the compact rack preview shares a single slot.
+        let compact = routing.is_none() && cfg!(feature = "rack-preview");
+        let scale = if compact && mixing { 0.52 } else { 1. };
+        let cnot_center = if compact && mixing { (center.0 - 32., center.1) } else { center };
+        let mix_center = if compact {
+            (center.0 + 32., center.1)
+        } else {
+            (CONTROL_X[1], SECONDARY_ROW)
+        };
+        let range = routing.and_then(|(routing, start)| routing.knob_range(start + 2));
+        let destination = |response: &Response, param: &FloatParam| {
+            if let Some((routing, start)) = routing {
+                if let Some(range) = range {
+                    range.draw(self.ui, response, param, param.unmodulated_normalized_value());
+                }
+                routing.knob_destination(self.ui, response, start + 2);
+            }
+        };
+
+        let live = |param: &FloatParam| mix_offset.filter(|_| range.is_none())
+            .map(|amount| (param.value() + amount).clamp(0., 1.));
+        if !compact && blend == 1. {
+            if controls.transform_knobs.value() {
+                self.disabled_dial(cnot_center, "CNOT", &controls.cnot, percent);
+            } else {
+                self.paint_toggle(cnot_center, "CNOT", controls.cnot.unmodulated_plain_value(), 1., false);
+                self.dim_dial(cnot_center);
+            }
+        } else {
+            let response = if !controls.transform_knobs.value() {
+                let value = controls.cnot.unmodulated_plain_value();
+                let response = self.toggle_dial(
+                    cnot_center, "CNOT", live(&controls.cnot).unwrap_or(value), scale,
+                );
+                if response.clicked() {
+                    set(self.setter, &controls.cnot, if value >= 0.5 { 0. } else { 1. });
+                }
+                response
+            } else {
+                self.continuous_dial(
+                    cnot_center, "CNOT", &controls.cnot, live(&controls.cnot), true, percent, scale,
+                )
+            };
+            destination(&response, &controls.cnot);
+        }
+        if mixing {
+            let response = self.continuous_dial(
+                mix_center,
+                "SU3 MIXING",
+                &controls.su3_mix,
+                live(&controls.su3_mix),
+                true,
+                percent,
+                scale,
+            );
+            destination(&response, &controls.su3_mix);
+        } else if !compact {
+            self.disabled_dial(mix_center, "SU3 MIXING", &controls.su3_mix, percent);
+        }
+    }
+
+    fn disabled_dial(
+        &self,
+        center: (f32, f32),
+        title: &str,
+        param: &FloatParam,
+        label: impl Fn(f32) -> String,
+    ) {
+        // Paint the saved setting without registering an edit or drop target.
+        self.rotary(
+            center,
+            title,
+            &label(param.unmodulated_plain_value()),
+            param.unmodulated_normalized_value(),
+            false,
+            false,
+            1.,
+        );
+        self.dim_dial(center);
+    }
+
+    fn dim_dial(&self, center: (f32, f32)) {
+        self.painter.circle_filled(
+            self.surface.point(center.0, center.1),
+            49. * self.surface.scale,
+            Color32::from_black_alpha(155),
+        );
+    }
+
     fn rotary(
         &self,
         center: (f32, f32),
@@ -565,8 +744,9 @@ impl Faceplate<'_, '_, '_> {
         normalized: f32,
         stepped: bool,
         hovered: bool,
+        scale: f32,
     ) {
-        let size = Vec2::splat(DIAL);
+        let size = Vec2::splat(DIAL * scale);
         if stepped {
             self.artwork(
                 center,
@@ -584,7 +764,7 @@ impl Faceplate<'_, '_, '_> {
         }
         let point = self.surface.point(center.0, center.1);
         let (sin, cos) = (225. - 270. * normalized).to_radians().sin_cos();
-        let direction = Vec2::new(cos, -sin) * self.surface.scale;
+        let direction = Vec2::new(cos, -sin) * self.surface.scale * scale;
         let (inner, outer) = if stepped { (15., 23.) } else { (21., 31.) };
         self.painter.line_segment(
             [point + direction * inner, point + direction * outer],
@@ -593,28 +773,33 @@ impl Faceplate<'_, '_, '_> {
         if hovered {
             self.painter.circle_stroke(
                 point,
-                46. * self.surface.scale,
+                46. * self.surface.scale * scale,
                 Stroke::new(self.surface.scale, BRASS),
             );
         }
-        self.text((center.0, center.1 - DIAL_LABEL_OFFSET), title, 11., IVORY);
-        self.text((center.0, center.1 + DIAL_LABEL_OFFSET), value, 11., IVORY);
+        self.text((center.0, center.1 - DIAL_LABEL_OFFSET * scale), title, 11., IVORY);
+        self.text((center.0, center.1 + DIAL_LABEL_OFFSET * scale), value, 11., IVORY);
     }
 
-    fn round_toggle(&self, center: (f32, f32), title: &str, value: f32) -> Response {
+    fn toggle_dial(&self, center: (f32, f32), title: &str, value: f32, scale: f32) -> Response {
+        let response = self.interaction(center, Vec2::splat(DIAL * scale), title, Sense::click());
+        self.paint_toggle(center, title, value, scale, response.hovered());
+        response
+    }
+
+    fn paint_toggle(&self, center: (f32, f32), title: &str, value: f32, scale: f32, hovered: bool) {
         self.artwork(
             center,
-            Vec2::splat(DIAL),
+            Vec2::splat(DIAL * scale),
             "wooden",
             include_bytes!("../assets/ultra-knob.png"),
         );
-        let response = self.interaction(center, Vec2::splat(DIAL), title, Sense::click());
         let color = if value > 0. { BRASS } else { DIM };
         self.painter.circle_stroke(
             self.surface.point(center.0, center.1),
-            34. * self.surface.scale,
+            34. * self.surface.scale * scale,
             Stroke::new(
-                if response.hovered() { 2. } else { 1. } * self.surface.scale,
+                if hovered { 2. } else { 1. } * self.surface.scale,
                 color,
             ),
         );
@@ -625,9 +810,8 @@ impl Faceplate<'_, '_, '_> {
         } else {
             "MIX"
         };
-        self.text(center, label, 15., color);
-        self.text((center.0, center.1 - DIAL_LABEL_OFFSET), title, 11., IVORY);
-        response
+        self.text(center, label, 15. * scale.sqrt(), color);
+        self.text((center.0, center.1 - DIAL_LABEL_OFFSET * scale), title, 11., IVORY);
     }
 
     fn continuous(
@@ -639,9 +823,22 @@ impl Faceplate<'_, '_, '_> {
         editable: bool,
         label: impl Fn(f32) -> String,
     ) -> Response {
+        self.continuous_dial(center, title, parameter, live, editable, label, 1.)
+    }
+
+    fn continuous_dial(
+        &self,
+        center: (f32, f32),
+        title: &str,
+        parameter: &FloatParam,
+        live: Option<f32>,
+        editable: bool,
+        label: impl Fn(f32) -> String,
+        scale: f32,
+    ) -> Response {
         let response = self.interaction(
             center,
-            Vec2::splat(DIAL),
+            Vec2::splat(DIAL * scale),
             title,
             if editable {
                 Sense::click_and_drag()
@@ -667,6 +864,7 @@ impl Faceplate<'_, '_, '_> {
             parameter.preview_normalized(value).clamp(0., 1.),
             false,
             response.hovered(),
+            scale,
         );
         response.on_hover_text(if editable {
             "Drag up or right to adjust. Shift is fine adjustment. Double-click resets."
@@ -687,6 +885,22 @@ impl Faceplate<'_, '_, '_> {
     ) where
         P::Plain: PartialEq,
     {
+        self.scaled_transform(center, title, knob, amount, gate, off, on, 1.);
+    }
+
+    fn scaled_transform<P: Param>(
+        &self,
+        center: (f32, f32),
+        title: &str,
+        knob: bool,
+        amount: &FloatParam,
+        gate: &P,
+        off: P::Plain,
+        on: P::Plain,
+        scale: f32,
+    ) where
+        P::Plain: PartialEq,
+    {
         let enabled = gate.unmodulated_plain_value() == on;
         let previous = if enabled {
             amount.unmodulated_plain_value()
@@ -695,7 +909,7 @@ impl Faceplate<'_, '_, '_> {
         };
         if knob {
             let response =
-                self.interaction(center, Vec2::splat(DIAL), title, Sense::click_and_drag());
+                self.interaction(center, Vec2::splat(DIAL * scale), title, Sense::click_and_drag());
             let edit = self.edit_dial(&response, amount, previous, None);
             if !enabled && edit.is_some_and(|value| value > 0.) {
                 set(self.setter, gate, on);
@@ -708,9 +922,10 @@ impl Faceplate<'_, '_, '_> {
                 value,
                 false,
                 response.hovered(),
+                scale,
             );
             response.on_hover_text("Drag to blend the transform with its unprocessed signal.");
-        } else if self.round_toggle(center, title, previous).clicked() {
+        } else if self.toggle_dial(center, title, previous, scale).clicked() {
             if enabled && previous > 0. {
                 set(self.setter, gate, off);
             } else {
@@ -745,6 +960,7 @@ impl Faceplate<'_, '_, '_> {
             param.preview_normalized(value),
             true,
             response.hovered(),
+            1.,
         );
         response.on_hover_text("Click to advance one mode. Drag or scroll to choose a detent.");
     }
@@ -795,7 +1011,11 @@ impl Faceplate<'_, '_, '_> {
             } else if response.double_clicked() {
                 Some(parameter.default_normalized_value())
             } else if scroll != 0. {
-                Some((base + scroll * 0.001).clamp(0., 1.))
+                let delta = match parameter.step_count() {
+                    Some(steps) if steps > 0 => scroll.signum() / steps as f32,
+                    _ => scroll * 0.001,
+                };
+                Some((base + delta).clamp(0., 1.))
             } else {
                 None
             };
@@ -810,3 +1030,7 @@ impl Faceplate<'_, '_, '_> {
         result
     }
 }
+
+#[cfg(feature="rack-preview")]
+#[path="rack_engine.rs"]
+pub(crate) mod rack_engine;

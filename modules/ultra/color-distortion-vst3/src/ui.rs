@@ -10,6 +10,7 @@ use std::{collections::VecDeque, sync::atomic::Ordering};
 
 #[path = "ultra_faceplate_ui.rs"]
 mod ultra_faceplate_ui;
+pub(crate) use ultra_faceplate_ui::{draw_color_transforms, COLOR_DIAL_SCALE};
 
 const IVORY: Color32 = Color32::from_rgb(226, 211, 179);
 const DIM: Color32 = Color32::from_rgb(167, 155, 132);
@@ -343,12 +344,8 @@ pub(crate) fn draw_panel_in(
             egui::TextureOptions::LINEAR,
         ));
     }
-    let manual_octave_scale = if state.ultra && state.trigger_mode != 1 {
-        controls.octave_scale()
-    } else {
-        1.0
-    };
-    let manual_visual_rate = controls.visual_rate() * manual_octave_scale;
+    let sample_rate = display.sample_rate.load(Ordering::Relaxed) as f32;
+    let manual_visual_rate = controls.pitched_rate(controls.visual_rate(), sample_rate);
     let note_rate = f32::from_bits(display.midi_rate.load(Ordering::Relaxed));
     let visual_rate = if (if state.ultra {
         state.trigger_mode == 1
@@ -629,7 +626,7 @@ pub(crate) fn draw_panel_in(
     s.text(&p, 500.0, 91.0, input_label, 10.0, IVORY);
     p.rect_filled(s.rect(442.0, 101.0, 116.0, 9.0), 3.0 * s.scale, BRASS);
     p.rect_filled(s.rect(443.0, 102.0, 114.0, 7.0), 2.0 * s.scale, input_color);
-    let toggle_mode = controls.cnot_toggle_ui.value();
+    let toggle_mode = !controls.transform_knobs.value();
     if button(ui, &p, &s, 100.0, 494.0, 120.0,
         if locked { "RATE: LOCK" } else if midi { "RATE: MIDI" } else { "RATE: FREE" }, midi || locked)
         .on_hover_text("Free runs continuously at the knob rate. MIDI gates notes and follows their pitch. Lock gates notes at the manual circuit rate; note pitch and bend do not retune it.")
@@ -678,30 +675,12 @@ pub(crate) fn draw_panel_in(
             DIM,
         );
     }
-    if state.ultra {
-        let octave_down = controls.octave_down.value();
-        if button(
-            ui,
-            &p,
-            &s,
-            399.0,
-            494.0,
-            42.0,
-            if octave_down { "OCT −1" } else { "OCT 0" },
-            octave_down,
-        )
-        .on_hover_text("Lower this oscillator by one octave in Free, MIDI, and Lock.")
-        .clicked()
-        {
-            set(setter, &controls.octave_down, !octave_down);
-        }
-    }
     if !su3 && button(ui, &p, &s, 447.0, 494.0, 106.0,
         if toggle_mode { "MODE: TOGGLE" } else { "MODE: KNOB" }, toggle_mode)
         .on_hover_text("Switch CNOT between a crossfade knob and an on/off button. Existing automation is preserved.")
         .clicked()
     {
-        set(setter, &controls.cnot_toggle_ui, !toggle_mode);
+        set(setter, &controls.transform_knobs, toggle_mode);
     }
     let live_output = display.live_output_level();
     if su3 {
@@ -768,7 +747,8 @@ pub(crate) fn draw_panel_in(
                 title,
                 setter,
                 live_value,
-                manual_octave_scale,
+                controls,
+                sample_rate,
             )
         };
         if let Some((routing, bank)) = modulation {
@@ -1079,7 +1059,7 @@ fn bend_control(
 ) -> egui::Response {
     let rect = s.rect(x, y, 320.0, 24.0);
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(title), |ui| {
-        bend_slider(ui, param, title, setter)
+        bend_slider(ui, param, title, setter, None)
     })
     .inner
 }
@@ -1089,8 +1069,9 @@ pub(crate) fn bend_slider(
     param: &FloatParam,
     title: &str,
     setter: Option<&ParamSetter>,
+    live: Option<f32>,
 ) -> egui::Response {
-    let mut value = param.unmodulated_plain_value();
+    let mut value = live.unwrap_or_else(|| param.unmodulated_plain_value());
     ui.visuals_mut().override_text_color = Some(DIM);
     let response = ui
         .add(
@@ -1182,7 +1163,8 @@ fn knob(
     title: &str,
     setter: Option<&ParamSetter>,
     live_value: Option<f32>,
-    manual_octave_scale: f32,
+    controls: &Controls,
+    sample_rate: f32,
 ) -> egui::Response {
     let x = 160.0 + index as f32 * 170.0;
     let rect = Rect::from_center_size(
@@ -1251,10 +1233,10 @@ fn knob(
     let text = if follows_pitch && live_value == Some(0.0) {
         "WAITING FOR NOTE".to_string()
     } else if index == 0 {
-        let rate = if follows_pitch && state.ultra {
+        let rate = if follows_pitch {
             live_value.unwrap_or(value)
         } else {
-            value * manual_octave_scale
+            controls.pitched_rate(value, sample_rate)
         };
         format!("{rate:.1} Hz")
     } else if title == "PHASE TWIST" {
@@ -1265,8 +1247,8 @@ fn knob(
     s.text(p, x, 659.0, text, 13.0, IVORY);
     response.on_hover_text(if follows_pitch {
         "MIDI controls circuit rate. Change to RATE: FREE to use this knob.".to_string()
-    } else if index == 0 && manual_octave_scale < 1.0 {
-        "Drag to set the base circuit rate. Octave Down halves the displayed rate.".to_string()
+    } else if index == 0 && controls.pitch_semitones() != 0.0 {
+        "Drag to set the base circuit rate. The display includes transposition.".to_string()
     } else if live_value.is_some() {
         format!("Live output. Drag to set the base level ({:.1}%).", param.unmodulated_plain_value() * 100.0)
     } else {
@@ -1433,14 +1415,18 @@ mod tests {
     }
 
     #[test]
-    fn ultra_octave_toggle_sends_host_gestures_in_all_rate_modes() {
+    fn ultra_pitch_bend_shows_pitch_in_all_rate_modes() {
         for (trigger_mode, rate_label) in ["RATE: FREE", "RATE: MIDI", "RATE: LOCK"]
             .into_iter()
             .enumerate()
         {
-            for enabled in [false, true] {
+            for semitones in [-12.0, 0.0, 12.5] {
                 let controls = Controls {
-                    octave_down: BoolParam::new("Octave Down", enabled),
+                    transpose: FloatParam::new(
+                        "Pitch Bend",
+                        semitones,
+                        FloatRange::Linear { min: -48.0, max: 48.0 },
+                    ),
                     rate: FloatParam::new(
                         "Circuit Rate",
                         2.0,
@@ -1458,7 +1444,7 @@ mod tests {
                 };
                 let display = DisplayState::default();
                 display.midi_notes.store(1, Ordering::Relaxed);
-                let note_rate: f32 = if enabled { 110.0 } else { 220.0 };
+                let note_rate = controls.pitched_rate(220.0, 48000.0);
                 display
                     .midi_rate
                     .store(note_rate.to_bits(), Ordering::Relaxed);
@@ -1466,53 +1452,37 @@ mod tests {
                 let host = TestHost::default();
                 let setter = ParamSetter::new(&host);
                 let pos = Pos2::new(161.0, 105.0);
-                let octave_label = if enabled { "OCT −1" } else { "OCT 0" };
-                let frequency_label = match (trigger_mode, enabled) {
-                    (1, true) => "110.0 Hz",
-                    (1, false) => "220.0 Hz",
-                    (_, true) => "1.0 Hz",
-                    (_, false) => "2.0 Hz",
+                let pitch_label = format!("{semitones:+.2} st");
+                let frequency = if trigger_mode == 1 {
+                    note_rate
+                } else {
+                    controls.pitched_rate(2.0, 48000.0)
                 };
-                for pressed in [None, Some(true), Some(false)] {
-                    let mut events = vec![egui::Event::PointerMoved(pos)];
-                    if let Some(pressed) = pressed {
-                        events.push(egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: Default::default(),
-                        });
-                    }
-                    let output = ctx.run(
-                        egui::RawInput {
-                            screen_rect: Some(Rect::from_min_size(
-                                Pos2::ZERO,
-                                Vec2::new(1440., 980.),
-                            )),
-                            max_texture_side: Some(4096),
-                            events,
-                            ..Default::default()
-                        },
-                        |ctx| draw_panel(ctx, &mut state, &controls, &display, Some(&setter), None),
-                    );
-                    let labels: Vec<_> = output
-                        .shapes
-                        .iter()
-                        .filter_map(|shape| match &shape.shape {
-                            egui::Shape::Text(text) => Some(text.galley.text()),
-                            _ => None,
-                        })
-                        .collect();
-                    assert!(labels.contains(&rate_label));
-                    assert!(labels.contains(&octave_label));
-                    assert!(labels.contains(&frequency_label));
-                    assert_eq!(labels.contains(&"VOICES: 16"), trigger_mode != 0);
-                }
-                assert!(!state.trigger_changed);
-                assert_eq!(
-                    *host.0.lock().unwrap(),
-                    vec![(0, 0.0), (1, if enabled { 0.0 } else { 1.0 }), (2, 0.0)]
+                let frequency_label = format!("{frequency:.1} Hz");
+                let events = vec![egui::Event::PointerMoved(pos)];
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440., 980.))),
+                        max_texture_side: Some(4096),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| draw_panel(ctx, &mut state, &controls, &display, Some(&setter), None),
                 );
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text()),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(labels.contains(&rate_label));
+                assert!(labels.contains(&pitch_label.as_str()));
+                assert!(labels.contains(&frequency_label.as_str()));
+                assert_eq!(labels.contains(&"VOICES: 16"), trigger_mode != 0);
+                assert!(!state.trigger_changed);
+                assert!(host.0.lock().unwrap().is_empty());
             }
         }
     }
@@ -1535,7 +1505,21 @@ mod tests {
             let ctx = egui::Context::default();
             let host = TestHost::default();
             let setter = ParamSetter::new(&host);
-            let pos = Pos2::new(203.0, 645.0);
+            let pos = Pos2::new(crate::ultra_ui::SIDEBAR_CENTER + 45., 460.);
+            let draw = |ctx: &egui::Context, state: &mut UiState| {
+                draw_panel(ctx, state, &controls, &display, Some(&setter), None);
+                egui::Area::new(egui::Id::new("color-controls"))
+                    .fixed_pos(Pos2::new(1000., 76.))
+                    .default_size(Vec2::new(440., 664.))
+                    .movable(false)
+                    .show(ctx, |ui| draw_color_transforms(ui, &controls, Some(&setter)));
+            };
+            // Let egui measure the sidebar before inspecting its painted controls.
+            let _ = ctx.run(egui::RawInput {
+                max_texture_side: Some(4096),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440., 980.))),
+                ..Default::default()
+            }, |ctx| draw(ctx, &mut state));
             let label = if enabled { "ON" } else { "OFF" };
             for pressed in [None, Some(true), Some(false)] {
                 let mut events = vec![egui::Event::PointerMoved(pos)];
@@ -1554,7 +1538,7 @@ mod tests {
                         events,
                         ..Default::default()
                     },
-                    |ctx| draw_panel(ctx, &mut state, &controls, &display, Some(&setter), None),
+                    |ctx| draw(ctx, &mut state),
                 );
                 let labels: Vec<_> = output
                     .shapes
@@ -2025,3 +2009,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature="rack-preview")]
+pub(crate) use ultra_faceplate_ui::rack_engine;

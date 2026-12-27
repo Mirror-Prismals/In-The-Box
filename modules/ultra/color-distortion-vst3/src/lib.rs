@@ -2,6 +2,8 @@
 // AU/AUv3, WAM or standalone artifacts. Keep the shared DSP/UI unchanged.
 #[cfg(all(feature = "vst3", feature = "clap"))]
 compile_error!("Build one format at a time: use --no-default-features --features clap for CLAP");
+mod circuit;
+mod circuit_params;
 mod editor;
 mod mod_drag;
 mod ultra;
@@ -45,7 +47,8 @@ use std::sync::{
 
 const MOTH_MODES: [&str; 3] = ["OFF", "JI", "ET"];
 pub(crate) const LAB_CLIP_DEFAULT_OFFSETS: [f32; 3] = [20.0, 45.0, 0.0];
-const TRANSFORM_AMOUNTS: [&str; 4] = [
+const TRANSFORM_AMOUNTS: [&str; 5] = [
+    "icosik_amount",
     "engine_blend",
     "anna_amount",
     "palette21_amount",
@@ -146,12 +149,16 @@ pub struct Controls {
     pub palette21: BoolParam,
     #[id = "octave_down"]
     pub octave_down: BoolParam,
+    #[id = "transpose"]
+    pub transpose: FloatParam,
     #[id = "anna"]
     pub anna: BoolParam,
     #[id = "moth_mode"]
     pub moth_mode: IntParam,
     #[id = "icosik"]
     pub icosik: BoolParam,
+    #[id = "icosik_amount"]
+    pub icosik_amount: FloatParam,
     #[id = "engine_mode"]
     pub mode: EnumParam<SynthesisMode>,
     #[id = "su3_rate"]
@@ -180,8 +187,6 @@ pub struct Controls {
     pub source: EnumParam<InputSource>,
     #[id = "cnot"]
     pub cnot: FloatParam,
-    #[id = "cnot_toggle_ui"]
-    pub cnot_toggle_ui: BoolParam,
     #[id = "bypass"]
     pub bypass: BoolParam,
     #[id = "engine_blend"]
@@ -343,11 +348,21 @@ impl Default for Controls {
             color_order: IntParam::new("RGB byte order", 0, IntRange::Linear { min: 0, max: 5 })
                 .with_value_to_string(firmware_params::labels(&ColorOrder::LABELS)),
             palette21: BoolParam::new("21 Colors", false),
-            octave_down: BoolParam::new("Octave Down", false),
+            // Retain the original ID for existing host automation.
+            octave_down: BoolParam::new("Octave Down", false).hide_in_generic_ui(),
+            transpose: FloatParam::new(
+                "Pitch Bend",
+                0.0,
+                FloatRange::Linear { min: -48.0, max: 48.0 },
+            )
+            .with_step_size(0.01)
+            .with_unit(" st")
+            .with_value_to_string(Arc::new(|n| format!("{n:+.2}"))),
             anna: BoolParam::new("8D", false),
             moth_mode: IntParam::new("Moth Dance", 0, IntRange::Linear { min: 0, max: 2 })
                 .with_value_to_string(firmware_params::labels(&MOTH_MODES)),
             icosik: BoolParam::new("Icosik color encoding", false),
+            icosik_amount: transform_amount("Icosik Amount"),
             mode: EnumParam::new("Synthesis engine", SynthesisMode::Original),
             su3_rate: FloatParam::new(
                 "SU(3) Circuit rate",
@@ -414,7 +429,6 @@ impl Default for Controls {
             gain: Self::output_level(0.0),
             source: EnumParam::new("Input source", InputSource::Mid),
             cnot: FloatParam::new("CNOT", 1.0, FloatRange::Linear { min: 0.0, max: 1.0 }),
-            cnot_toggle_ui: BoolParam::new("CNOT toggle control", true).non_automatable(),
             bypass: BoolParam::new("Bypass", false).make_bypass(),
             engine_blend: transform_amount("SU(3) Engine Blend"),
             anna_amount: transform_amount("8D Amount"),
@@ -441,6 +455,18 @@ fn enabled_amount(enabled: bool, amount: f32) -> f32 {
 }
 
 fn restore_transform_defaults(state: &mut PluginState, key: impl Fn(&str) -> String) {
+    state.params.remove(&key("cnot_toggle_ui"));
+    let old = key("octave_down");
+    let down = matches!(state.params.get(&old), Some(ParamValue::Bool(true)));
+    let pitch = state.params.entry(key("transpose")).or_insert(ParamValue::F32(0.0));
+    // Older sessions stored whole semitones under the same automation ID.
+    let semitones = match pitch {
+        ParamValue::I32(value) => *value as f32,
+        ParamValue::F32(value) => *value,
+        _ => 0.0,
+    };
+    *pitch = ParamValue::F32(if down { (semitones - 12.0).max(-48.0) } else { semitones });
+    state.params.insert(old, ParamValue::Bool(false));
     for id in TRANSFORM_AMOUNTS {
         state.params.entry(key(id)).or_insert(ParamValue::F32(1.0));
     }
@@ -450,17 +476,112 @@ fn restore_transform_defaults(state: &mut PluginState, key: impl Fn(&str) -> Str
         .or_insert(ParamValue::Bool(false));
 }
 
-/// Fill in transform controls missing from older Ultra host or rack state.
+fn restore_fm_source(state: &mut PluginState, prefix: &str, bank: usize) {
+    use ultra_params::{FM_INPUTS, FM_SINE, FM_TARGET_START, MODULATION_ROUTE_COUNT};
+    let key = format!("{prefix}osc_fm_source_{bank}");
+    if state.params.contains_key(&key) {
+        return;
+    }
+    let active = FM_INPUTS[bank - 1].map(|input| {
+        matches!(state.params.get(&format!("{prefix}fm_depth_{}", input + 1)),
+            Some(ParamValue::F32(depth)) if *depth != 0.)
+            || (1..=MODULATION_ROUTE_COUNT).any(|route| {
+                matches!(state.params.get(&format!("{prefix}mod_target_{route}")),
+                    Some(ParamValue::I32(target)) if *target == (FM_TARGET_START + input) as i32)
+            })
+    });
+    let source = match active {
+        [false, false] => FM_SINE,
+        [true, false] => 2,
+        [false, true] => 3,
+        [true, true] => 0,
+    };
+    state.params.insert(key, ParamValue::I32(source));
+}
+
+/// Fill in controls missing from older Ultra host or rack state.
 pub fn restore_ultra_transform_defaults(state: &mut PluginState, rack_prefix: &str) {
     for index in 1..=4 {
-        if state.params.contains_key(&format!("{rack_prefix}lfo_retrigger_{index}")) {
-            state.params.entry(format!("{rack_prefix}lfo_phase_{index}")).or_insert(ParamValue::F32(0.));
+        if state
+            .params
+            .contains_key(&format!("{rack_prefix}lfo_retrigger_{index}"))
+        {
+            state
+                .params
+                .entry(format!("{rack_prefix}lfo_phase_{index}"))
+                .or_insert(ParamValue::F32(0.));
         }
     }
 
-    surprise_controls::restore_window_defaults(state,rack_prefix);
-    for filter in 1..=2 {state.params.entry(format!("{rack_prefix}filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("{rack_prefix}filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));}
+    ultra_presets::restore_spectral_defaults(state, rack_prefix);
+    // Missing parameters can retain a previous patch's live values in the host.
+    // Seed every design, including inactive ones the player may select later.
+    for bank in 1..=2 {
+        state.params
+            .entry(format!("{rack_prefix}filter_wet_{bank}"))
+            .or_insert(ParamValue::F32(1.0));
+        state.params
+            .entry(format!("{rack_prefix}filter_all_pass_{bank}"))
+            .or_insert(ParamValue::Bool(false));
+        for key in ["filter_circuit", "filter_audio_feed"] {
+            state
+                .params
+                .entry(format!("{rack_prefix}{key}_{bank}"))
+                .or_insert(ParamValue::I32(0));
+        }
+        state
+            .params
+            .entry(format!("{rack_prefix}filter_oversample_{bank}"))
+            .or_insert(ParamValue::Bool(true));
+        for (design, spec) in circuit::DESIGNS.iter().enumerate() {
+            for (field, &value) in spec.patches[0].values.iter().enumerate() {
+                let key = format!(
+                    "{rack_prefix}circuit_value_{}_{}_{bank}",
+                    field + 1,
+                    design + 1
+                );
+                state.params.entry(key).or_insert(ParamValue::F32(value));
+            }
+        }
+    }
+    for route in 1..=ultra_params::MODULATION_ROUTE_COUNT {
+        state.params
+            .entry(format!("{rack_prefix}mod_midi_pitch_source_{route}"))
+            .or_insert(ParamValue::I32(0));
+        state.params
+            .entry(format!("{rack_prefix}mod_fm_sine_target_{route}"))
+            .or_insert(ParamValue::I32(0));
+        state.params
+            .entry(format!("{rack_prefix}mod_filter_wet_target_{route}"))
+            .or_insert(ParamValue::I32(0));
+        state.params
+            .entry(format!("{rack_prefix}mod_pitch_bend_target_{route}"))
+            .or_insert(ParamValue::I32(0));
+        state.params
+            .entry(format!("{rack_prefix}mod_ring_rate_target_{route}"))
+            .or_insert(ParamValue::I32(0));
+        state
+            .params
+            .entry(format!("{rack_prefix}mod_circuit_target_{route}"))
+            .or_insert(ParamValue::I32(0));
+    }
     for bank in 1..=3 {
+        restore_fm_source(state, rack_prefix, bank);
+        state.params.entry(format!("{rack_prefix}osc_fm_amount_{bank}"))
+            .or_insert(ParamValue::F32(0.));
+        state.params.entry(format!("{rack_prefix}osc_fm_rate_{bank}"))
+            .or_insert(ParamValue::F32(ultra_params::FM_RATE_DEFAULT));
+        state.params.entry(format!("{rack_prefix}osc_ring_lfo_{bank}"))
+            .or_insert(ParamValue::I32(0));
+        // An old session used a second oscillator for every ring insert.
+        state.params.entry(format!("{rack_prefix}osc_ring_sine_{bank}"))
+            .or_insert(ParamValue::Bool(false));
+        state.params.entry(format!("{rack_prefix}osc_ring_rate_{bank}"))
+            .or_insert(ParamValue::F32(ultra_params::RING_RATE_DEFAULT));
+        state
+            .params
+            .entry(format!("{rack_prefix}osc_audio_feed_{bank}"))
+            .or_insert(ParamValue::I32(0));
         restore_transform_defaults(state, |id| format!("{rack_prefix}engine_{id}_{bank}"));
     }
 }
@@ -503,12 +624,12 @@ impl Controls {
             FloatRange::Linear { min: 0.0, max: 0.35 },
         )
     }
+    fn icosik_mix(&self) -> f32 {
+        enabled_amount(self.icosik.value(), self.icosik_amount.value())
+    }
+
     fn color_encoding(&self) -> ColorEncoding {
-        if self.icosik.value() {
-            ColorEncoding::Icosik
-        } else {
-            ColorEncoding::Rgb
-        }
+        color_blend(self.icosik_mix()).0
     }
     fn input_source(&self) -> Source {
         match self.source.value() {
@@ -539,8 +660,30 @@ impl Controls {
             self.effective_engine_blend(),
         )
     }
-    pub(crate) fn octave_scale(&self) -> f32 {
-        if self.octave_down.value() { 0.5 } else { 1.0 }
+    pub(crate) fn pitch_semitones(&self) -> f32 {
+        let legacy = if self.octave_down.value() { 12.0 } else { 0.0 };
+        (self.transpose.value() - legacy).max(-48.0)
+    }
+
+    pub(crate) fn modulated_pitch(&self, offset: f32) -> f32 {
+        (self.pitch_semitones() + offset * 48.0).clamp(-48.0, 48.0)
+    }
+
+    pub(crate) fn pitch_scale(&self) -> f64 {
+        pitch_ratio(self.pitch_semitones())
+    }
+
+    pub(crate) fn pitched_rate(&self, rate: f32, sample_rate: f32) -> f32 {
+        self.pitched_rate_with_scale(rate, sample_rate, self.pitch_scale())
+    }
+
+    fn pitched_rate_with_scale(&self, rate: f32, sample_rate: f32, scale: f64) -> f32 {
+        let maximum = blend_engines(
+            4000.0_f32.min(sample_rate / 8.0),
+            2000.0,
+            self.effective_engine_blend(),
+        );
+        (rate * scale as f32).min(maximum)
     }
     fn dsp(&self) -> ifs_dsp::Params {
         let mut params = ifs_dsp::Params {
@@ -571,6 +714,8 @@ pub(crate) struct DisplayState {
     pub midi_min_note: AtomicU32,
     pub midi_max_note: AtomicU32,
     pub effective_output: AtomicU32,
+    pub effective_feedback: AtomicU32,
+    pub effective_pitch: AtomicU32,
     pub reset_requested: AtomicBool,
     pub open: AtomicBool,
     peak: AtomicU32,
@@ -591,6 +736,8 @@ impl Default for DisplayState {
             midi_min_note: AtomicU32::new(0),
             midi_max_note: AtomicU32::new(107),
             effective_output: AtomicU32::new(f32::NAN.to_bits()),
+            effective_feedback: AtomicU32::new(f32::NAN.to_bits()),
+            effective_pitch: AtomicU32::new(f32::NAN.to_bits()),
             reset_requested: AtomicBool::new(false),
             open: AtomicBool::new(false),
             peak: AtomicU32::new(0),
@@ -599,6 +746,16 @@ impl Default for DisplayState {
 }
 
 impl DisplayState {
+    pub(crate) fn live_pitch(&self) -> Option<f32> {
+        let pitch = f32::from_bits(self.effective_pitch.load(Ordering::Relaxed));
+        pitch.is_finite().then_some(pitch)
+    }
+
+    pub(crate) fn live_feedback(&self) -> Option<f32> {
+        let feedback = f32::from_bits(self.effective_feedback.load(Ordering::Relaxed));
+        feedback.is_finite().then_some(feedback)
+    }
+
     pub(crate) fn live_output_level(&self) -> Option<f32> {
         let level = f32::from_bits(self.effective_output.load(Ordering::Relaxed));
         level.is_finite().then_some(level)
@@ -786,10 +943,10 @@ struct EngineSettings {
     cnot: f32,
     engine_blend: f32,
     bypass: bool,
-    encoding: ColorEncoding,
+    icosik_mix: f32,
     order: ColorOrder,
     firmware: ifs_dsp::firmware::FirmwareConfig,
-    octave_down: bool,
+    pitch_scale: f64,
     transforms: TransformAmounts,
     dyn_mode: u8,
     lab_mode: u8,
@@ -823,10 +980,10 @@ impl EngineSettings {
             cnot: c.mapped_cnot(),
             engine_blend: c.effective_engine_blend(),
             bypass: c.bypass.value(),
-            encoding: c.color_encoding(),
+            icosik_mix: c.icosik_mix(),
             order: ColorOrder::from_index(c.color_order.value()),
             firmware: c.firmware(),
-            octave_down: c.octave_down.value(),
+            pitch_scale: c.pitch_scale(),
             transforms: TransformAmounts::read(c),
             dyn_mode: c.dyn_mode.value() as u8,
             lab_mode: c.lab_mode.value() as u8,
@@ -851,6 +1008,10 @@ impl EngineSettings {
     }
 }
 
+fn pitch_ratio(semitones: f32) -> f64 {
+    (f64::from(semitones) / 12.0).exp2()
+}
+
 fn blend_engines(original: f32, su3: f32, blend: f32) -> f32 {
     if blend == 0.0 {
         original
@@ -858,6 +1019,16 @@ fn blend_engines(original: f32, su3: f32, blend: f32) -> f32 {
         su3
     } else {
         original * (1.0 - blend) + su3 * blend
+    }
+}
+
+// The blend weight belongs to the active encoding. At zero, RGB becomes
+// the active engine so a completed fade can release the other branch.
+fn color_blend(icosik_mix: f32) -> (ColorEncoding, f32) {
+    if icosik_mix > 0.0 {
+        (ColorEncoding::Icosik, icosik_mix)
+    } else {
+        (ColorEncoding::Rgb, 1.0)
     }
 }
 
@@ -872,6 +1043,9 @@ fn dominant_engine(engine_blend: f32) -> SynthesisMode {
 // Both engines retain their histories during the 20 ms output slew.
 #[derive(Clone)]
 struct DualEngine {
+    // The selected editor can show SU(3) even at a low blend. Keep both
+    // applied values rather than choosing the dominant engine for the dial.
+    modulated_feedback: Option<[f32; 2]>,
     original: TrackEngine,
     su3: su3::Processor,
     blend: f32,
@@ -886,6 +1060,7 @@ impl DualEngine {
     }
     fn new(sr: f32, c: &Controls) -> Self {
         let mut engine = Self {
+            modulated_feedback: None,
             original: TrackEngine::new_with_params(sr, &c.dsp()),
             su3: su3::Processor::new(sr as f64, c.su3_dsp()),
             blend: 0.0,
@@ -927,6 +1102,7 @@ impl DualEngine {
         self.su3.reset_lab_clip(config);
     }
     fn reset(&mut self, c: &Controls) {
+        self.modulated_feedback = None;
         self.original.reset(c.mapped_cnot());
         self.su3.reset(c.su3_dsp());
         self.reset_color_order(ColorOrder::from_index(c.color_order.value()));
@@ -953,10 +1129,6 @@ impl DualEngine {
         self.original.off.set_firmware(firmware);
         self.original.on.set_firmware(firmware);
         self.su3.set_firmware(firmware);
-        let octave_down = settings.octave_down;
-        self.original.off.set_octave_down(octave_down);
-        self.original.on.set_octave_down(octave_down);
-        self.su3.set_octave_down(octave_down);
         self.original
             .off
             .set_subhex_amount(settings.transforms.subhex);
@@ -1006,7 +1178,13 @@ impl DualEngine {
             su3.mix = (su3.mix + timbre as f64 - 0.5).clamp(0.0, 1.0);
             bypass = false;
         }
+        let pitch_scale = modulation.pitch_scale.unwrap_or(settings.pitch_scale);
+        self.original.off.set_pitch_scale(pitch_scale);
+        self.original.on.set_pitch_scale(pitch_scale);
+        self.su3.set_pitch_scale(pitch_scale);
         modulation.apply(&mut original, &mut su3, &mut cnot);
+        self.modulated_feedback = (modulation.offsets[1] != 0.0)
+            .then_some([original.feedback as f32, su3.feedback as f32]);
         let a = self.original.frame_with_amp(
             left,
             right,
@@ -1048,8 +1226,8 @@ impl DualEngine {
     }
 }
 
-// Clone only when the encoding changes: the old and new recurrences run side
-// by side for 20 ms. All state is fixed-size; no audio-thread allocation or reset.
+// A partial mix runs both color recurrences. At either endpoint only the
+// selected encoding runs. The second engine is a fixed-size copy of its history.
 struct ColorEngine {
     configured_span: Option<u64>,
     modulation: ultra::EngineMod,
@@ -1061,6 +1239,13 @@ struct ColorEngine {
     sample_rate: f32,
 }
 impl ColorEngine {
+    fn modulated_feedback(&self, mode: SynthesisMode) -> Option<f32> {
+        self.active.modulated_feedback.map(|values| match mode {
+            SynthesisMode::Original => values[0],
+            SynthesisMode::Su3 => values[1],
+        })
+    }
+
     fn modulated_free_output(&self) -> Option<f32> {
         (self.modulation.offsets[6] != 0.0).then(|| self.output_level())
     }
@@ -1073,37 +1258,38 @@ impl ColorEngine {
     }
 
     fn new(sr: f32, c: &Controls) -> Self {
-        let encoding = c.color_encoding();
-        let mut active = DualEngine::new(sr, c);
-        active.set_color_encoding(encoding);
-        Self {
-            active,
+        let mut engine = Self {
+            active: DualEngine::new(sr, c),
             configured_span: None,
             modulation: Default::default(),
             previous: None,
-            encoding,
+            encoding: ColorEncoding::Rgb,
             blend: 1.0,
             step: 1.0 / (0.020 * sr),
             sample_rate: sr,
-        }
+        };
+        engine.reset_encoding(c);
+        engine
     }
+
+    fn reset_encoding(&mut self, c: &Controls) {
+        (self.encoding, self.blend) = color_blend(c.icosik_mix());
+        self.active.set_color_encoding(self.encoding);
+        self.previous = None;
+    }
+
     fn reset(&mut self, c: &Controls) {
         self.configured_span = None;
-        self.encoding = c.color_encoding();
-        self.active.set_color_encoding(self.encoding);
+        self.reset_encoding(c);
         self.active.reset(c);
         self.active.original.bypass_mix = if c.bypass.value() { 1.0 } else { 0.0 };
-        self.previous = None;
-        self.blend = 1.0;
     }
     fn frame(&mut self, left: f32, right: f32, c: &Controls) -> [f32; 2] {
         self.frame_prepared(left, right, &EngineSettings::read(c, None), None)
     }
     fn reset_voice(&mut self, c: &Controls, rate: f64) {
         self.configured_span = None;
-        self.encoding = c.color_encoding();
-        self.previous = None;
-        self.blend = 1.0;
+        self.active.modulated_feedback = None;
         self.active.blend = c.effective_engine_blend();
         self.active.mode = dominant_engine(self.active.blend);
         let original = ifs_dsp::Params {
@@ -1122,7 +1308,7 @@ impl ColorEngine {
                 ..c.su3_dsp()
             },
         );
-        self.active.set_color_encoding(self.encoding);
+        self.reset_encoding(c);
         self.active
             .reset_color_order(ColorOrder::from_index(c.color_order.value()));
         self.active.reset_transform_amounts(c);
@@ -1136,7 +1322,7 @@ impl ColorEngine {
         settings: &EngineSettings,
         voice: Option<(f64, f32, f32)>,
     ) -> [f32; 2] {
-        let encoding = settings.encoding;
+        let (encoding, target) = color_blend(settings.icosik_mix);
         if encoding != self.encoding {
             // A fast reversal during the fade reuses the still-running other
             // encoding, preserving both states and complementary gain weights.
@@ -1149,6 +1335,11 @@ impl ColorEngine {
                 self.blend = 0.0;
             }
             self.encoding = encoding;
+        } else if target < 1.0 && self.previous.is_none() {
+            // Moving down from full ICOSIK or starting from a saved partial mix.
+            let mut rgb = self.active.clone();
+            rgb.set_color_encoding(ColorEncoding::Rgb);
+            self.previous = Some(rgb);
         }
         if settings.span.is_none() || settings.span != self.configured_span {
             self.active.configure(settings);
@@ -1162,7 +1353,7 @@ impl ColorEngine {
             .frame_with_modulation(left, right, settings, voice, self.modulation);
         if let Some(previous) = self.previous.as_mut() {
             let old = previous.frame_with_modulation(left, right, settings, voice, self.modulation);
-            self.blend = (self.blend + self.step).min(1.0);
+            self.blend += (target - self.blend).clamp(-self.step, self.step);
             let result =
                 std::array::from_fn(|i| old[i] * (1.0 - self.blend) + active[i] * self.blend);
             if self.blend == 1.0 {
@@ -1217,7 +1408,7 @@ impl Plugin for InterferenceFeedback {
     } else {
         "Color Distortion Original (audio)"
     };
-    const VENDOR: &'static str = "Mira";
+    const VENDOR: &'static str = "Mirror Prismals";
     const URL: &'static str = "https://github.com/Mirror-Prismals/Color-Distortion-Original";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -1510,6 +1701,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn icosik_mix_blends_both_encodings_from_the_first_sample() {
+        for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
+            let mut c = Controls {
+                mode: EnumParam::new("Engine", mode),
+                icosik: BoolParam::new("Icosik", true),
+                icosik_amount: FloatParam::new(
+                    "Amount",
+                    0.25,
+                    FloatRange::Linear { min: 0., max: 1. },
+                ),
+                gain: Controls::output_level(0.2),
+                ..Controls::default()
+            };
+            let mut engine = ColorEngine::new(48000., &c);
+            let mut rgb = DualEngine::new(48000., &c);
+            let mut ico = rgb.clone();
+            ico.set_color_encoding(ColorEncoding::Icosik);
+            for i in 0..2000 {
+                let input = (i as f32 * 0.03).sin() * 0.7;
+                let a = rgb.frame(input, -input, &c);
+                let b = ico.frame(input, -input, &c);
+                assert_eq!(engine.frame(input, -input, &c), std::array::from_fn(|k| {
+                    a[k] * 0.75 + b[k] * 0.25
+                }));
+            }
+            c.icosik_amount = transform_amount("Amount");
+            for _ in 0..1000 {
+                let a = rgb.frame(0.2, -0.1, &c);
+                let b = ico.frame(0.2, -0.1, &c);
+                let output = engine.frame(0.2, -0.1, &c);
+                assert_eq!(output, std::array::from_fn(|k| blend_engines(a[k], b[k], engine.blend)));
+            }
+            assert!(engine.previous.is_none());
+        }
+    }
+
+    #[test]
     fn encoding_switches_crossfade_real_engines_and_keep_their_histories() {
         for mode in [SynthesisMode::Original, SynthesisMode::Su3] {
             let mut c = Controls {
@@ -1704,6 +1932,7 @@ mod tests {
         InterferenceFeedback::filter_state(&mut state);
         assert!(matches!(state.params["engine_mode"], ParamValue::I32(0)));
         assert!(matches!(state.params["icosik"], ParamValue::Bool(false)));
+        assert!(matches!(state.params["icosik_amount"], ParamValue::F32(1.0)));
         for (id, default) in firmware_params::DEFAULTS {
             assert!(matches!(state.params[id], ParamValue::I32(value) if value == default));
         }
@@ -1810,7 +2039,7 @@ mod tests {
         assert_eq!(controls.rate.value(), 2.0);
         assert_eq!(controls.gain.value(), 0.0);
         assert_eq!(controls.cnot.value(), 1.0);
-        assert!(controls.cnot_toggle_ui.value());
+        assert!(!controls.transform_knobs.value());
         for sample_rate in [44100.0, 48000.0, 96000.0] {
             let mut engine = TrackEngine::new_with_params(sample_rate, &controls.dsp());
             for i in 0..8192 {
@@ -1936,3 +2165,6 @@ impl ClapPlugin for ultra::ColorDistortionUltra {
 }
 #[cfg(feature = "clap")]
 nih_export_clap!(ultra::ColorDistortionUltra);
+
+#[cfg(feature="rack-preview")]
+pub use ultra_ui::rack_preview::Rack;

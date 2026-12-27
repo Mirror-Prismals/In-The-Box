@@ -299,7 +299,7 @@ pub struct Processor {
     lab_clip: lab_clip::Output,
     moth_output: moth_output::MothOutput,
     palette21_amount: f64,
-    octave_down: bool,
+    pitch_scale: f64,
     firmware: firmware::Firmware,
     wet: f64,
     gain: f64,
@@ -331,7 +331,7 @@ impl Processor {
             lab_clip: lab_clip::Output::default(),
             moth_output: moth_output::MothOutput::default(),
             palette21_amount: 0.0,
-            octave_down: false,
+            pitch_scale: 1.0,
             firmware: firmware::Firmware::default(),
             wet: params.wet,
             gain: params.gain,
@@ -436,9 +436,13 @@ impl Processor {
         self.palette21_amount = finite_clamp(f64::from(amount), self.palette21_amount, 0.0, 1.0);
     }
 
-    /// Divide the circuit clock without changing the configured rate or history.
+    /// Scale the clock after pitch modulation without resetting circuit history.
+    pub fn set_pitch_scale(&mut self, scale: f64) {
+        self.pitch_scale = finite_clamp(scale, self.pitch_scale, 1.0 / 16.0, 16.0);
+    }
+
     pub fn set_octave_down(&mut self, enabled: bool) {
-        self.octave_down = enabled;
+        self.set_pitch_scale(if enabled { 0.5 } else { 1.0 });
     }
 
     /// Repatches fixed-size colour modules without discarding circuit history.
@@ -509,11 +513,8 @@ impl Processor {
             Source::Side => (l - r) / 2.0,
         };
         self.input_code = if source == 0.0 { SILENCE_CODE } else { sample_code(source) };
-        let rate = if self.octave_down {
-            self.params.rate * 0.5
-        } else {
-            self.params.rate
-        };
+        // Keep the two-stage bound in Engine::step even at high transpositions.
+        let rate = (self.params.rate * self.pitch_scale).min(maximum_rate(self.sample_rate));
         if self.dyn_output.needs_source_frame() {
             self.engine
                 .step(self.input_code, &self.params, rate, self.sample_rate, self.color_encoding,

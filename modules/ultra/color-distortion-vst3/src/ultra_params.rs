@@ -1,9 +1,9 @@
 //! Independent host-automatable Ultra parameters. Original banks remain intact.
-use crate::Controls;
+use crate::{Controls, circuit, circuit_params};
 use nih_plug::prelude::*;
 use std::sync::Arc;
 
-pub const SOURCE_LABELS: [&str; 41] = [
+pub const SOURCE_LABELS: [&str; 44] = [
     "Off",
     "Envelope 1",
     "Envelope 2",
@@ -25,10 +25,22 @@ pub const SOURCE_LABELS: [&str; 41] = [
     "Osc C Head A red", "Osc C Head A green", "Osc C Head A blue",
     "Osc C Head B red", "Osc C Head B green", "Osc C Head B blue",
     "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Seq 1", "Seq 2",
+    "A MIDI Pitch", "B MIDI Pitch", "C MIDI Pitch",
 ];
+// Separate IDs leave the four legacy channel choices and their automation intact.
+pub const AUDIO_FEEDS: &[&str] = &["Audio input", "ENV 1", "ENV 2", "ENV 3", "ENV 4",
+    "LFO 1", "LFO 2", "LFO 3", "LFO 4", "SEQ 1", "SEQ 2"];
+pub const FILTER_FEEDS: &[&str] = &["Oscillator routing", "Audio input", "ENV 1", "ENV 2", "ENV 3", "ENV 4",
+    "LFO 1", "LFO 2", "LFO 3", "LFO 4", "SEQ 1", "SEQ 2"];
+fn feed_param(names: &'static [&'static str]) -> IntParam {
+    IntParam::new("Audio feed", 0, IntRange::Linear { min: 0, max: names.len() as i32 - 1 })
+        .with_value_to_string(crate::firmware_params::labels(names))
+}
 pub const HEAD_SOURCE_START: usize = 11;
 pub const HEAD_RGB_SOURCE_START: usize = 17;
+pub const MIDI_PITCH_START: usize = 41;
 pub const LOCAL_SOURCE_COUNT: usize = SOURCE_LABELS.len() - 1;
+pub const RACK_MIDI_PITCH: usize = mirror_rack_modulation::SEQ + 2;
 
 /// Stable rack source IDs differ from historical local IDs after LFO 4.
 pub(crate) fn rack_source_id(local: usize) -> Option<u32> {
@@ -42,10 +54,73 @@ pub(crate) fn rack_source_id(local: usize) -> Option<u32> {
         17..=34 => Some((rack::HEAD_RGB + local - HEAD_RGB_SOURCE_START) as u32),
         35..=38=>Some((rack::MACRO+local-35)as u32),
         39..=40=>Some((rack::SEQ+local-39)as u32),
+        MIDI_PITCH_START..=LOCAL_SOURCE_COUNT => Some((RACK_MIDI_PITCH + local - MIDI_PITCH_START) as u32),
         _ => None,
     }
 }
-pub const SPECTRAL_TARGET_START:usize=72;
+pub const BASE_TARGET_END:usize=72;
+pub const SPECTRAL_PER_BANK: usize = 36;
+pub const SPECTRAL_START: usize = BASE_TARGET_END;
+pub const SPECTRAL_END: usize = SPECTRAL_START + 2 * SPECTRAL_PER_BANK;
+pub const SPECTRAL_NAMES: [&str; 4] = ["Surprise", "Thermal", "Gravity", "Temporal"];
+
+pub fn spectral_start(bank: usize, kind: surprise_dsp::Kind) -> usize {
+    SPECTRAL_START + bank * SPECTRAL_PER_BANK + kind as usize * 9
+}
+
+pub fn spectral_target_value(index: usize) -> i32 {
+    if (SPECTRAL_START..SPECTRAL_END).contains(&index) {
+        (index - SPECTRAL_START + 1) as i32
+    } else {
+        0
+    }
+}
+// Append new targets after the fixed Circuit 2050 block to keep saved IDs stable.
+pub const RING_RATE_START: usize = circuit_params::END;
+pub const PITCH_BEND_START: usize = RING_RATE_START + 3;
+pub const FILTER_WET_START: usize = PITCH_BEND_START + 3;
+pub const FM_SINE_START: usize = FILTER_WET_START + 2;
+pub const TARGET_END: usize = FM_SINE_START + 6;
+
+pub fn fm_sine_target_value(index: usize) -> i32 {
+    if (FM_SINE_START..TARGET_END).contains(&index) {
+        (index - FM_SINE_START + 1) as i32
+    } else {
+        0
+    }
+}
+
+// Existing FM parameters are stored in source order. Group them by destination for the editor.
+pub const FM_INPUTS: [[usize; 2]; 3] = [[2, 4], [0, 5], [1, 3]];
+pub const FM_SINE: i32 = 1;
+pub const FM_LFO_START: i32 = 4;
+pub const MODULATOR_MAX_HZ: f32 = 20_000.;
+pub const FM_RATE_DEFAULT: f32 = 200.;
+
+pub fn filter_wet_target_value(index: usize) -> i32 {
+    if (FILTER_WET_START..FM_SINE_START).contains(&index) {
+        (index - FILTER_WET_START + 1) as i32
+    } else {
+        0
+    }
+}
+
+pub fn pitch_bend_target_value(index: usize) -> i32 {
+    if (PITCH_BEND_START..FILTER_WET_START).contains(&index) {
+        (index - PITCH_BEND_START + 1) as i32
+    } else {
+        0
+    }
+}
+
+pub fn ring_rate_target_value(index: usize) -> i32 {
+    if (RING_RATE_START..PITCH_BEND_START).contains(&index) {
+        (index - RING_RATE_START + 1) as i32
+    } else {
+        0
+    }
+}
+
 pub const FILTER_TARGET_START: usize = 25;
 pub const FM_TARGET_START: usize = 33;
 pub const MIXER_LEVEL_TARGET_START: usize = 39;
@@ -54,7 +129,7 @@ pub const ENVELOPE_TARGET_START: usize = 48;
 pub const LFO_TARGET_START: usize = 64;
 pub const MODULATION_ROUTE_COUNT: usize = 16;
 
-pub const TARGET_LABELS: [&str; 144] = [
+pub const TARGET_LABELS: [&str; BASE_TARGET_END] = [
     "Off",
     "A Rate",
     "A Feedback",
@@ -127,78 +202,6 @@ pub const TARGET_LABELS: [&str; 144] = [
     "LFO 3 Beats (Sync)",
     "LFO 4 Rate (Hz)",
     "LFO 4 Beats (Sync)",
-    "Filter A / Surprise / Focus",
-    "Filter A / Surprise / Expectation",
-    "Filter A / Surprise / Strictness",
-    "Filter A / Surprise / Learning",
-    "Filter A / Surprise / Memory",
-    "Filter A / Surprise / Forgetting",
-    "Filter A / Surprise / Recurrence",
-    "Filter A / Surprise / Mix",
-    "Filter A / Surprise / Trim",
-    "Filter A / Thermal / Temperature",
-    "Filter A / Thermal / Pressure",
-    "Filter A / Thermal / Viscosity",
-    "Filter A / Thermal / Crystal",
-    "Filter A / Thermal / Lattice",
-    "Filter A / Thermal / Turbulence",
-    "Filter A / Thermal / Ionization",
-    "Filter A / Thermal / Mix",
-    "Filter A / Thermal / Trim",
-    "Filter A / Gravity / Center",
-    "Filter A / Gravity / Gravity",
-    "Filter A / Gravity / Horizon",
-    "Filter A / Gravity / Inertia",
-    "Filter A / Gravity / Mass",
-    "Filter A / Gravity / Transients",
-    "Filter A / Gravity / Mix",
-    "Filter A / Gravity / Trim",
-    "Filter A / Gravity / Reserved",
-    "Filter A / Temporal / Density",
-    "Filter A / Temporal / Dispersion",
-    "Filter A / Temporal / Curvature",
-    "Filter A / Temporal / Compression",
-    "Filter A / Temporal / Recombine",
-    "Filter A / Temporal / Tide",
-    "Filter A / Temporal / Rate",
-    "Filter A / Temporal / Mix",
-    "Filter A / Temporal / Trim",
-    "Filter B / Surprise / Focus",
-    "Filter B / Surprise / Expectation",
-    "Filter B / Surprise / Strictness",
-    "Filter B / Surprise / Learning",
-    "Filter B / Surprise / Memory",
-    "Filter B / Surprise / Forgetting",
-    "Filter B / Surprise / Recurrence",
-    "Filter B / Surprise / Mix",
-    "Filter B / Surprise / Trim",
-    "Filter B / Thermal / Temperature",
-    "Filter B / Thermal / Pressure",
-    "Filter B / Thermal / Viscosity",
-    "Filter B / Thermal / Crystal",
-    "Filter B / Thermal / Lattice",
-    "Filter B / Thermal / Turbulence",
-    "Filter B / Thermal / Ionization",
-    "Filter B / Thermal / Mix",
-    "Filter B / Thermal / Trim",
-    "Filter B / Gravity / Center",
-    "Filter B / Gravity / Gravity",
-    "Filter B / Gravity / Horizon",
-    "Filter B / Gravity / Inertia",
-    "Filter B / Gravity / Mass",
-    "Filter B / Gravity / Transients",
-    "Filter B / Gravity / Mix",
-    "Filter B / Gravity / Trim",
-    "Filter B / Gravity / Reserved",
-    "Filter B / Temporal / Density",
-    "Filter B / Temporal / Dispersion",
-    "Filter B / Temporal / Curvature",
-    "Filter B / Temporal / Compression",
-    "Filter B / Temporal / Recombine",
-    "Filter B / Temporal / Tide",
-    "Filter B / Temporal / Rate",
-    "Filter B / Temporal / Mix",
-    "Filter B / Temporal / Trim",
 ];
 fn linear(name: &str, value: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, value, FloatRange::Linear { min, max })
@@ -215,6 +218,14 @@ fn logarithmic(name: &str, value: f32, min: f32, max: f32) -> FloatParam {
     )
     .with_value_to_string(nih_plug::formatters::v2s_f32_rounded(3))
 }
+// Keep the midpoint near 1 Hz for LFOs and 200 Hz for dedicated audio modulators.
+fn modulator_rate(name: &str, min: f32, center: f32) -> FloatParam {
+    let factor = 0.5_f32.log((center - min) / (MODULATOR_MAX_HZ - min));
+    FloatParam::new(name, center, FloatRange::Skewed { min, max: MODULATOR_MAX_HZ, factor })
+        .with_value_to_string(nih_plug::formatters::v2s_f32_rounded(3))
+        .with_unit(" Hz")
+}
+
 #[derive(Params)]
 pub struct OscillatorControls {
     #[nested(id_prefix = "engine")]
@@ -229,13 +240,36 @@ pub struct OscillatorControls {
     pub pan: FloatParam,
     #[id = "osc_route"]
     pub route: IntParam,
+    #[id = "osc_audio_feed"]
+    pub audio_feed: IntParam,
     #[id = "osc_ring_bypass"]
     pub ring_bypass: BoolParam,
     #[id = "osc_ring_amount"]
     pub ring_amount: FloatParam,
     #[id = "osc_ring_source"]
     pub ring_source: IntParam,
+    #[id = "osc_ring_sine"]
+    pub ring_sine: BoolParam,
+    #[id = "osc_ring_rate"]
+    pub ring_rate: FloatParam,
+    #[id = "osc_ring_lfo"]
+    pub ring_lfo: IntParam,
+    #[id = "osc_fm_source"]
+    pub fm_source: IntParam,
+    #[id = "osc_fm_amount"]
+    pub fm_amount: FloatParam,
+    #[id = "osc_fm_rate"]
+    pub fm_rate: FloatParam,
 }
+pub(crate) const RING_RATE_DEFAULT: f32 = 200.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RingSource {
+    Sine,
+    Oscillator(usize),
+    Lfo(usize),
+}
+
 impl OscillatorControls {
     fn new(index: usize, instrument: bool, initial_output: Option<f32>) -> Self {
         let mut engine = Controls::for_runtime_variant(instrument);
@@ -257,12 +291,26 @@ impl OscillatorControls {
             .with_value_to_string(crate::firmware_params::labels(&["Free", "MIDI", "Lock"])),
             level: linear("Level", 1., 0., 1.),
             pan: linear("Pan", 0., -1., 1.),
+            audio_feed: feed_param(AUDIO_FEEDS),
             route: IntParam::new("Filter input", 0, IntRange::Linear { min: 0, max: 2 })
                 .with_value_to_string(crate::firmware_params::labels(&[
                     "Direct", "Filter A", "Filter B",
                 ])),
+            fm_source: IntParam::new("FM source", FM_SINE, IntRange::Linear { min: 0, max: 7 })
+                .with_value_to_string(Arc::new(move |choice| match choice {
+                    0 => "Both".into(),
+                    FM_SINE => "Sine".into(),
+                    2 | 3 => format!("Oscillator {}", ['A', 'B', 'C'][Self::RING_SOURCES[index][choice as usize - 2]]),
+                    _ => format!("LFO {}", choice - FM_LFO_START + 1),
+                })),
+            fm_amount: linear("FM amount", 0., 0., 4000.).with_unit(" Hz"),
+            fm_rate: modulator_rate("Sine FM rate", 0.1, FM_RATE_DEFAULT),
             ring_bypass: BoolParam::new("Bypass ring modulation", false),
-            ring_amount: linear("Ring modulation", 0., 0., 1.)
+            ring_sine: BoolParam::new("Ring sine source", true),
+            ring_rate: modulator_rate("Ring rate", 0.1, RING_RATE_DEFAULT),
+            ring_lfo: IntParam::new("Ring LFO", 0, IntRange::Linear { min: 0, max: 4 })
+                .with_value_to_string(crate::firmware_params::labels(&["Off", "LFO 1", "LFO 2", "LFO 3", "LFO 4"])),
+            ring_amount: linear("Ring mix", 0., 0., 1.)
                 .with_value_to_string(nih_plug::formatters::v2s_f32_percentage(1))
                 .with_string_to_value(nih_plug::formatters::s2v_f32_percentage())
                 .with_unit("%"),
@@ -276,8 +324,18 @@ impl OscillatorControls {
 }
 impl OscillatorControls {
     pub(crate) const RING_SOURCES: [[usize; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
-    pub(crate) fn ring_source_index(&self, lane: usize) -> usize {
-        Self::RING_SOURCES[lane][self.ring_source.value().clamp(0, 1) as usize]
+    pub(crate) fn ring_source_for(&self, lane: usize) -> RingSource {
+        if self.ring_lfo.value() > 0 {
+            RingSource::Lfo(self.ring_lfo.value() as usize - 1)
+        } else if self.ring_sine.value() {
+            RingSource::Sine
+        } else {
+            let choice = self.ring_source.value().clamp(0, 1) as usize;
+            RingSource::Oscillator(Self::RING_SOURCES[lane][choice])
+        }
+    }
+    pub(crate) fn uses_fm_amount(&self) -> bool {
+        self.fm_source.value() == FM_SINE || self.fm_source.value() >= FM_LFO_START
     }
     pub(crate) fn effective_ring_amount(&self, offset: f32) -> f32 {
         if self.ring_bypass.value() {
@@ -329,7 +387,7 @@ pub struct LfoControls {
 impl Default for LfoControls {
     fn default() -> Self {
         Self {
-            hz: logarithmic("Rate", 1., 0.01, 40.).with_unit(" Hz"),
+            hz: modulator_rate("Rate", 0.01, 1.),
             shape: IntParam::new("Shape", 0, IntRange::Linear { min: 0, max: 4 })
                 .with_value_to_string(crate::firmware_params::labels(&[
                     "Sine",
@@ -347,36 +405,61 @@ impl Default for LfoControls {
 }
 #[derive(Params)]
 pub struct FilterControls {
+    #[id = "filter_audio_feed"]
+    pub audio_feed: IntParam,
     #[id = "filter_enabled"]
     pub enabled: BoolParam,
     #[id = "filter_kind"]
     pub kind: IntParam,
     #[id = "filter_comb"]
     pub comb: BoolParam,
+    #[id = "filter_all_pass"]
+    pub all_pass: BoolParam,
     #[id = "filter_cutoff"]
     pub cutoff: FloatParam,
     #[id = "filter_resonance"]
     pub resonance: FloatParam,
-    #[id="filter_temporal"] pub temporal_mode: BoolParam,
-    #[nested(group="Temporal")] pub temporal: surprise_controls::TemporalControls,
-    #[id="filter_gravity"] pub gravity_mode: BoolParam,
-    #[nested(group="Gravity")] pub gravity: surprise_controls::GravityControls,
-    #[id="filter_thermal"] pub thermal_mode: BoolParam,
-    #[nested(group="Thermal")] pub thermal: surprise_controls::ThermalControls,
-    #[id="filter_surprise"] pub surprise_mode: BoolParam,
-    #[nested(group="Surprise")] pub surprise: surprise_controls::SurpriseControls,
+    #[id = "filter_wet"]
+    pub wet: FloatParam,
+    #[id="filter_temporal"]
+    pub temporal_mode: BoolParam,
+    #[nested(group="Temporal")]
+    pub temporal: surprise_controls::TemporalControls,
+    #[id="filter_gravity"]
+    pub gravity_mode: BoolParam,
+    #[nested(group="Gravity")]
+    pub gravity: surprise_controls::GravityControls,
+    #[id="filter_thermal"]
+    pub thermal_mode: BoolParam,
+    #[nested(group="Thermal")]
+    pub thermal: surprise_controls::ThermalControls,
+    #[id="filter_surprise"]
+    pub surprise_mode: BoolParam,
+    #[nested(group="Surprise")]
+    pub surprise: surprise_controls::SurpriseControls,
+    #[id="filter_circuit"]
+    pub circuit: IntParam,
+    #[id="filter_oversample"]
+    pub oversample: BoolParam,
+    #[nested(array, group="Circuit")]
+    pub banks: Vec<circuit_params::Bank>,
 }
 impl Default for FilterControls {
     fn default() -> Self {
         Self {
-            temporal_mode: BoolParam::new("Temporal",false),
+            audio_feed: feed_param(FILTER_FEEDS),
+            temporal_mode: BoolParam::new("Temporal", false),
             temporal: Default::default(),
-            gravity_mode: BoolParam::new("Gravity",false),
+            gravity_mode: BoolParam::new("Gravity", false),
             gravity: Default::default(),
-            thermal_mode: BoolParam::new("Thermal",false),
+            thermal_mode: BoolParam::new("Thermal", false),
             thermal: Default::default(),
-            surprise_mode: BoolParam::new("Surprise",false),
+            surprise_mode: BoolParam::new("Surprise", false),
             surprise: Default::default(),
+            circuit: IntParam::new("Circuit 2050",0,IntRange::Linear{min:0,max:circuit::COUNT as i32})
+                .with_value_to_string(Arc::new(|v|if v==0 {"Classic".into()} else {circuit::DESIGNS[v as usize - 1].name.into()})),
+            oversample: BoolParam::new("Circuit 2x oversampling",true),
+            banks: (0..circuit::COUNT).map(circuit_params::Bank::new).collect(),
             enabled: BoolParam::new("Enabled", false),
             kind: IntParam::new("Mode", 0, IntRange::Linear { min: 0, max: 3 })
                 .with_value_to_string(crate::firmware_params::labels(&[
@@ -388,40 +471,104 @@ impl Default for FilterControls {
             // Comb uses a separate switch so old VST3 mode automation still
             // maps to the same four values at 0, 1/3, 2/3, and 1.
             comb: BoolParam::new("Comb", false),
+            all_pass: BoolParam::new("All-pass", false),
             cutoff: logarithmic("Cutoff", 12000., 20., 20000.).with_unit(" Hz"),
             resonance: linear("Resonance", 0., 0., 1.),
+            wet: linear("Dry / Wet", 1., 0., 1.)
+                .with_value_to_string(nih_plug::formatters::v2s_f32_percentage(1))
+                .with_string_to_value(nih_plug::formatters::s2v_f32_percentage())
+                .with_unit("%"),
         }
     }
 }
 impl FilterControls {
-    pub fn prediction_modulated(&self,offsets:&[f32])->surprise_dsp::Settings {
-        if self.temporal_mode.value(){surprise_controls::modulated_settings(self.temporal.settings(),&self.temporal.floats(),&offsets[27..36])}
-        else if self.gravity_mode.value(){surprise_controls::modulated_settings(self.gravity.settings(),&self.gravity.floats(),&offsets[18..27])}
-        else if self.thermal_mode.value(){surprise_controls::modulated_settings(self.thermal.settings(),&self.thermal.floats(),&offsets[9..18])}
-        else{surprise_controls::modulated_settings(self.surprise.settings(),&self.surprise.floats(),&offsets[..9])}
+    pub const COMB_MODE:u8=4;
+    pub fn design(&self)->Option<usize>{
+        (self.circuit.value() as usize).checked_sub(1)
+    }
+    pub const SPECTRAL_MODE: u8 = circuit::FIRST_MODE + circuit::COUNT as u8;
+    pub const ALL_PASS_MODE: u8 = Self::SPECTRAL_MODE + SPECTRAL_NAMES.len() as u8;
+
+    pub fn spectral_kind(&self) -> Option<surprise_dsp::Kind> {
+        if self.design().is_some() {
+            return None;
+        }
+        surprise_dsp::Kind::from_flags(
+            self.surprise_mode.value(), self.thermal_mode.value(),
+            self.gravity_mode.value(), self.temporal_mode.value(),
+        )
     }
 
-    pub fn spectral_window(&self)->surprise_dsp::Window {
-        let index=if self.temporal_mode.value(){self.temporal.window.value()}else if self.gravity_mode.value(){self.gravity.window.value()}else if self.thermal_mode.value(){self.thermal.window.value()}else{self.surprise.window.value()};
-        surprise_dsp::Window::from_index(index)
+    pub fn spectral_settings(
+        &self,
+        kind: surprise_dsp::Kind,
+        offsets: &[f32],
+    ) -> surprise_dsp::Settings {
+        use surprise_dsp::Kind;
+        let (settings, controls) = match kind {
+            Kind::Surprise => (self.surprise.settings(), self.surprise.floats()),
+            Kind::Thermal => (self.thermal.settings(), self.thermal.floats()),
+            Kind::Temporal => (self.temporal.settings(), self.temporal.floats()),
+            Kind::Gravity => {
+                return surprise_controls::modulated_settings(
+                    self.gravity.settings(), &self.gravity.floats(), offsets,
+                );
+            }
+        };
+        surprise_controls::modulated_settings(settings, &controls, offsets)
     }
-    pub fn spectral_kind(&self)->Option<surprise_dsp::Kind>{surprise_dsp::Kind::from_flags(self.surprise_mode.value(),self.thermal_mode.value(),self.gravity_mode.value(),self.temporal_mode.value())}
 
-    pub const COMB_MODE: u8 = 4;
-    pub const SURPRISE_MODE:u8=5;
+    pub fn spectral_window(&self, kind: surprise_dsp::Kind) -> surprise_dsp::Window {
+        use surprise_dsp::Kind;
+        let window = match kind {
+            Kind::Surprise => &self.surprise.window,
+            Kind::Thermal => &self.thermal.window,
+            Kind::Gravity => &self.gravity.window,
+            Kind::Temporal => &self.temporal.window,
+        };
+        surprise_dsp::Window::from_index(window.value())
+    }
 
     pub fn mode(&self) -> u8 {
-        if self.temporal_mode.value(){8}else if self.gravity_mode.value(){7}else if self.thermal_mode.value(){6}else if self.surprise_mode.value(){Self::SURPRISE_MODE}else if self.comb.value() {
+        if let Some(i) = self.design() {
+            circuit::FIRST_MODE + i as u8
+        } else if let Some(kind) = self.spectral_kind() {
+            Self::SPECTRAL_MODE + kind as u8
+        } else if self.all_pass.value() {
+            Self::ALL_PASS_MODE
+        } else if self.comb.value() {
             Self::COMB_MODE
         } else {
             self.kind.value().clamp(0, 3) as u8
+        }
+    }
+
+    pub fn latency(&self, processor: &surprise_dsp::Processor) -> usize {
+        if let Some(kind) = self.spectral_kind() {
+            processor.latency_for(kind, self.spectral_window(kind))
+        } else if self.design().is_some() && self.oversample.value() {
+            circuit::DELAY
+        } else {
+            0
         }
     }
 }
 #[derive(Params)]
 pub struct ModRoute {
     #[id="mod_spectral_target"]
-    pub spectral_target:IntParam,
+    pub spectral_target: IntParam,
+    #[id = "mod_fm_sine_target"]
+    pub fm_sine_target: IntParam,
+    #[id = "mod_filter_wet_target"]
+    pub filter_wet_target: IntParam,
+    #[id = "mod_pitch_bend_target"]
+    pub pitch_bend_target: IntParam,
+    #[id = "mod_ring_rate_target"]
+    pub ring_rate_target: IntParam,
+    #[id="mod_circuit_target"]
+    pub circuit_target:IntParam,
+    #[id = "mod_midi_pitch_source"]
+    pub midi_pitch_source: IntParam,
     #[id="motion_source"] pub motion_source: IntParam,
     #[id = "mod_source"]
     pub source: IntParam,
@@ -437,7 +584,38 @@ pub struct ModRoute {
 impl Default for ModRoute {
     fn default() -> Self {
         Self {
-            spectral_target:IntParam::new("Spectral destination",0,IntRange::Linear{min:0,max:72}),
+            fm_sine_target: IntParam::new(
+                "FM destination", 0, IntRange::Linear { min: 0, max: 6 },
+            ).with_value_to_string(crate::firmware_params::labels(&[
+                "Off", "A FM amount", "A FM rate", "B FM amount", "B FM rate", "C FM amount", "C FM rate",
+            ])),
+            filter_wet_target: IntParam::new(
+                "Filter dry / wet destination", 0, IntRange::Linear { min: 0, max: 2 },
+            ).with_value_to_string(crate::firmware_params::labels(&[
+                "Off", "Filter A Dry / Wet", "Filter B Dry / Wet",
+            ])),
+            pitch_bend_target: IntParam::new(
+                "Pitch bend destination", 0, IntRange::Linear { min: 0, max: 3 },
+            ).with_value_to_string(crate::firmware_params::labels(&[
+                "Off", "A Pitch Bend", "B Pitch Bend", "C Pitch Bend",
+            ])),
+            ring_rate_target: IntParam::new(
+                "Ring rate destination", 0, IntRange::Linear { min: 0, max: 3 },
+            ).with_value_to_string(crate::firmware_params::labels(&[
+                "Off", "A Ring rate", "B Ring rate", "C Ring rate",
+            ])),
+            spectral_target: IntParam::new("Spectral destination", 0, IntRange::Linear {
+                min: 0, max: (SPECTRAL_END - SPECTRAL_START) as i32,
+            }).with_value_to_string(Arc::new(|id| if id == 0 { "Off".into() } else {
+                circuit_params::target_label(SPECTRAL_START + id as usize - 1)
+            })),
+            circuit_target:IntParam::new("Circuit destination",0,IntRange::Linear{min:0,max:(2*circuit_params::PER_BANK)as i32})
+                .with_value_to_string(Arc::new(|id| if id==0 {"Off".into()}else{circuit_params::target_label(circuit_params::START+id as usize-1)})),
+            midi_pitch_source: IntParam::new(
+                "MIDI pitch source", 0, IntRange::Linear { min: 0, max: 3 },
+            ).with_value_to_string(crate::firmware_params::labels(&[
+                "Off", "A MIDI Pitch", "B MIDI Pitch", "C MIDI Pitch",
+            ])),
             motion_source: IntParam::new("Macro / Seq source",0,IntRange::Linear{min:0,max:6}).with_value_to_string(crate_motion_labels()),
             source: IntParam::new("Source", 0, IntRange::Linear { min: 0, max: 10 })
                 .with_value_to_string(crate::firmware_params::labels(&SOURCE_LABELS[..11])),
@@ -460,7 +638,7 @@ impl Default for ModRoute {
                 0,
                 IntRange::Linear {
                     min: 0,
-                    max: (SPECTRAL_TARGET_START - MIXER_LEVEL_TARGET_START) as i32,
+                    max: (BASE_TARGET_END - MIXER_LEVEL_TARGET_START) as i32,
                 },
             )
             .with_value_to_string(Arc::new(|value| {
@@ -472,7 +650,15 @@ impl Default for ModRoute {
 }
 impl ModRoute {
     pub fn is_empty(&self) -> bool {
-        self.spectral_target.value()==0 && self.motion_source.value() == 0 && self.source.value() == 0
+        self.fm_sine_target.value() == 0
+            && self.filter_wet_target.value() == 0
+            && self.pitch_bend_target.value() == 0
+            && self.ring_rate_target.value() == 0
+            && self.spectral_target.value() == 0
+            && self.circuit_target.value() == 0
+            && self.midi_pitch_source.value() == 0
+            && self.motion_source.value() == 0
+            && self.source.value() == 0
             && self.extended_source.value() == 0
             && self.target.value() == 0
             && self.extended_target.value() == 0
@@ -480,6 +666,9 @@ impl ModRoute {
     }
 
     pub fn source_index(&self) -> usize {
+        if self.midi_pitch_source.value() > 0 {
+            return MIDI_PITCH_START + self.midi_pitch_source.value() as usize - 1;
+        }
         if self.motion_source.value()>0{return 34+self.motion_source.value()as usize;}
         let legacy = self.source.value().clamp(0, 10) as usize;
         if legacy != 0 { legacy } else {
@@ -488,12 +677,18 @@ impl ModRoute {
         }
     }
 
-    pub(crate) fn source_values(index: usize) -> (i32, i32) {
-        if index > 34 {(0,0)} else if index <= 10 { (index as i32, 0) } else { (0, (index.min(34) - 10) as i32) }
+    pub(crate) fn source_values(index: usize) -> (i32, i32, i32, i32) {
+        match index {
+            0..=10 => (index as i32, 0, 0, 0),
+            11..=34 => (0, (index - 10) as i32, 0, 0),
+            35..=40 => (0, 0, (index - 34) as i32, 0),
+            MIDI_PITCH_START..=LOCAL_SOURCE_COUNT => (0, 0, 0, (index - MIDI_PITCH_START + 1) as i32),
+            _ => (0, 0, 0, 0),
+        }
     }
 
     fn extend_index(value: i32) -> usize {
-        let value = value.clamp(0, (SPECTRAL_TARGET_START - MIXER_LEVEL_TARGET_START) as i32);
+        let value = value.clamp(0, (BASE_TARGET_END - MIXER_LEVEL_TARGET_START) as i32);
         if value == 0 {
             0
         } else {
@@ -502,7 +697,22 @@ impl ModRoute {
     }
 
     pub fn target_index(&self) -> usize {
-        if self.spectral_target.value()>0{return SPECTRAL_TARGET_START+self.spectral_target.value()as usize-1;}
+        if self.fm_sine_target.value() > 0 {
+            return FM_SINE_START + self.fm_sine_target.value() as usize - 1;
+        }
+        if self.filter_wet_target.value() > 0 {
+            return FILTER_WET_START + self.filter_wet_target.value() as usize - 1;
+        }
+        if self.pitch_bend_target.value() > 0 {
+            return PITCH_BEND_START + self.pitch_bend_target.value() as usize - 1;
+        }
+        if self.ring_rate_target.value() > 0 {
+            return RING_RATE_START + self.ring_rate_target.value() as usize - 1;
+        }
+        if self.circuit_target.value()>0{return circuit_params::START+self.circuit_target.value()as usize-1;}
+        if self.spectral_target.value() > 0 {
+            return SPECTRAL_START + self.spectral_target.value() as usize - 1;
+        }
         let legacy = self
             .target
             .value()
@@ -515,7 +725,7 @@ impl ModRoute {
     }
 
     pub fn target_values(index: usize) -> (i32, i32) {
-        if index>=SPECTRAL_TARGET_START {(0,0)} else if index < MIXER_LEVEL_TARGET_START {
+        if index>=BASE_TARGET_END {(0,0)} else if index < MIXER_LEVEL_TARGET_START {
             (index as i32, 0)
         } else {
             (0, (index + 1 - MIXER_LEVEL_TARGET_START) as i32)
@@ -569,16 +779,60 @@ impl UltraControls {
     /// Enumerated on the UI/setup thread; IDs are the saved local targets.
 
     pub fn modulation_target_available(&self,target:usize)->bool{
-        if (FILTER_TARGET_START..FILTER_TARGET_START+4).contains(&target){return self.filters[(target-FILTER_TARGET_START)/2].spectral_kind().is_none();}
-        if target<SPECTRAL_TARGET_START{return true;}
-        let id=target-SPECTRAL_TARGET_START;if id>=72{return false;}
-        let bank=id/36;let kind=id%36/9;let parameter=id%9;
-        let actual=self.filters[bank].spectral_kind().map(|kind|match kind{surprise_dsp::Kind::Surprise=>0,surprise_dsp::Kind::Thermal=>1,surprise_dsp::Kind::Gravity=>2,surprise_dsp::Kind::Temporal=>3});
-        actual==Some(kind)&&!(kind==2&&parameter==8)
+        if (1..=24).contains(&target) {
+            let lane = (target - 1) / 8;
+            let offset = (target - 1) % 8;
+            if matches!(offset, 3 | 4) {
+                return self.oscillators[lane].engine.mode.value() == crate::SynthesisMode::Su3;
+            }
+        }
+        if (FILTER_TARGET_START..FILTER_TARGET_START+4).contains(&target){
+            let filter = &self.filters[(target-FILTER_TARGET_START)/2];
+            return filter.design().is_none() && filter.spectral_kind().is_none();
+        }
+        if (FM_TARGET_START..MIXER_LEVEL_TARGET_START).contains(&target) {
+            let connection = target - FM_TARGET_START;
+            return FM_INPUTS.iter().enumerate().any(|(lane, inputs)| {
+                let source = self.oscillators[lane].fm_source.value();
+                inputs.iter().enumerate().any(|(slot, &input)| {
+                    input == connection && (source == 0 || source == 2 + slot as i32)
+                })
+            });
+        }
+        if target < BASE_TARGET_END { return true; }
+        if target < SPECTRAL_END {
+            let index = target - SPECTRAL_START;
+            let bank = index / SPECTRAL_PER_BANK;
+            let field = index % SPECTRAL_PER_BANK;
+            return self.filters[bank].spectral_kind().is_some_and(|kind| {
+                field / 9 == kind as usize && (kind != surprise_dsp::Kind::Gravity || field % 9 < 8)
+            });
+        }
+        if (FM_SINE_START..TARGET_END).contains(&target) {
+            let slot = target - FM_SINE_START;
+            let o = &self.oscillators[slot / 2];
+            return if slot % 2 == 0 { o.uses_fm_amount() } else { o.fm_source.value() == FM_SINE };
+        }
+        if (FILTER_WET_START..FM_SINE_START).contains(&target) {
+            let filter = &self.filters[target - FILTER_WET_START];
+            return filter.design().is_none() && filter.spectral_kind().is_none();
+        }
+        if (PITCH_BEND_START..FILTER_WET_START).contains(&target) {
+            return true;
+        }
+        if (RING_RATE_START..PITCH_BEND_START).contains(&target) {
+            let lane = target - RING_RATE_START;
+            return self.oscillators[lane].ring_source_for(lane) == RingSource::Sine;
+        }
+        if !(circuit_params::START..circuit_params::END).contains(&target){return false;}
+        let id=target-circuit_params::START;
+        let design=id%circuit_params::PER_BANK/circuit::WIDTH;
+        self.filters[id/circuit_params::PER_BANK].design()==Some(design)
+            && id%circuit::WIDTH<circuit::DESIGNS[design].fields.len()
     }
     pub fn rack_targets(&self) -> Vec<(u32, String)> {
-        let mut targets: Vec<_> = TARGET_LABELS.iter().enumerate().skip(1).filter(|(id,_)|self.modulation_target_available(*id))
-            .map(|(id, label)| (id as u32, (*label).to_owned())).collect();
+        let mut targets: Vec<_> = (1..TARGET_END).filter(|&id|self.modulation_target_available(id))
+            .map(|id| (id as u32, circuit_params::target_label(id))).collect();
         targets.extend((0..3).map(|lane| (
             mirror_rack_modulation::FM_INPUT_BASE + lane,
             format!("Oscillator {} Audio FM", ['A', 'B', 'C'][lane as usize]),
@@ -653,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn comb_preserves_all_legacy_filter_automation_values() {
+    fn classic_overrides_preserve_all_legacy_filter_automation_values() {
         for index in 0..4 {
             let mut filter = FilterControls {
                 kind: IntParam::new("Mode", index, IntRange::Linear { min: 0, max: 3 }),
@@ -666,6 +920,8 @@ mod tests {
             assert_eq!(filter.kind.preview_normalized(index), legacy_normalized);
             filter.comb = BoolParam::new("Comb", true);
             assert_eq!(filter.mode(), FilterControls::COMB_MODE);
+            filter.all_pass = BoolParam::new("All-pass", true);
+            assert_eq!(filter.mode(), FilterControls::ALL_PASS_MODE);
             assert_eq!(filter.kind.value(), index);
         }
     }
@@ -678,7 +934,7 @@ mod tests {
             assert_eq!(route.target.preview_plain(normalized), index as i32);
             assert_eq!(ModRoute::target_values(index), (index as i32, 0));
         }
-        for index in MIXER_LEVEL_TARGET_START..SPECTRAL_TARGET_START {
+        for index in MIXER_LEVEL_TARGET_START..BASE_TARGET_END {
             let (legacy, extended) = ModRoute::target_values(index);
             assert_eq!(legacy, 0);
             assert_eq!(ModRoute::extend_index(extended), index);
@@ -698,27 +954,62 @@ fn crate_motion_labels()->Arc<dyn Fn(i32)->String + Send + Sync>{Arc::new(|i|sur
 
 #[cfg(test)]
 mod spectral_modulation_tests {
- use super::*;
- #[test] fn every_spectral_control_accepts_offsets_without_changing_host_values(){
-  let controls=FilterControls::default();
-  for (kind,mode) in [(0,&controls.surprise_mode),(1,&controls.thermal_mode),(2,&controls.gravity_mode),(3,&controls.temporal_mode)] {
-   unsafe{mode.as_ptr().set_normalized_value(1.);}
-   let params:Vec<_>=match kind {0=>controls.surprise.floats().to_vec(),1=>controls.thermal.floats().to_vec(),2=>controls.gravity.floats().to_vec(),_=>controls.temporal.floats().to_vec()};
-   for (i,p) in params.iter().enumerate(){
-    unsafe{p.as_ptr().set_normalized_value(0.25);}
-    let mut offsets=[0.;36];offsets[kind*9+i]=0.5;
-    let settings=controls.prediction_modulated(&offsets);
-    let actual=match kind{0=>settings.params.0[i],1=>settings.thermal.unwrap().0[i],2=>settings.gravity.unwrap().0[i],_=>settings.temporal.unwrap().0[i]};
-    assert!((actual-p.preview_plain(0.75)as f64).abs()<1e-5,"kind {kind}, parameter {i}");
-    assert!((p.unmodulated_normalized_value()-0.25).abs()<1e-6);
-   }
-   unsafe{mode.as_ptr().set_normalized_value(0.);}
-  }
- }
- #[test]fn spectral_routes_keep_legacy_destination_ranges(){
-  let route=ModRoute::default();
-  assert_eq!(route.target.preview_plain(1.),38);
-  unsafe{route.spectral_target.as_ptr().set_normalized_value(route.spectral_target.preview_normalized(72));}
-  assert_eq!(route.target_index(),SPECTRAL_TARGET_START+71);
- }
+    use super::*;
+    #[test]
+    fn every_spectral_control_accepts_offsets_without_changing_host_values() {
+        let controls = FilterControls::default();
+        for (kind, mode) in [
+            (0, &controls.surprise_mode),
+            (1, &controls.thermal_mode),
+            (2, &controls.gravity_mode),
+            (3, &controls.temporal_mode),
+        ] {
+            unsafe {
+                mode.as_ptr().set_normalized_value(1.);
+            }
+            let params: Vec<_> = match kind {
+                0 => controls.surprise.floats().to_vec(),
+                1 => controls.thermal.floats().to_vec(),
+                2 => controls.gravity.floats().to_vec(),
+                _ => controls.temporal.floats().to_vec(),
+            };
+            for (i, p) in params.iter().enumerate() {
+                unsafe {
+                    p.as_ptr().set_normalized_value(0.25);
+                }
+                let mut offsets = [0.; 36];
+                offsets[kind * 9 + i] = 0.5;
+                let settings = controls.spectral_settings(
+                    controls.spectral_kind().unwrap(),
+                    &offsets[kind * 9..kind * 9 + 9],
+                );
+                let actual = match kind {
+                    0 => settings.params.0[i],
+                    1 => settings.thermal.unwrap().0[i],
+                    2 => settings.gravity.unwrap().0[i],
+                    _ => settings.temporal.unwrap().0[i],
+                };
+                assert!(
+                    (actual - p.preview_plain(0.75) as f64).abs() < 1e-5,
+                    "kind {kind}, parameter {i}"
+                );
+                assert!((p.unmodulated_normalized_value() - 0.25).abs() < 1e-6);
+            }
+            unsafe {
+                mode.as_ptr().set_normalized_value(0.);
+            }
+        }
+    }
+    #[test]
+    fn spectral_routes_keep_legacy_destination_ranges() {
+        let route = ModRoute::default();
+        assert_eq!(route.target.preview_plain(1.), 38);
+        unsafe {
+            route
+                .spectral_target
+                .as_ptr()
+                .set_normalized_value(route.spectral_target.preview_normalized(72));
+        }
+        assert_eq!(route.target_index(), SPECTRAL_END - 1);
+    }
 }

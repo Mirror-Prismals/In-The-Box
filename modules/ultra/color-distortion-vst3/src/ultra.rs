@@ -1,5 +1,6 @@
 //! Ultra composition layer. The original colour algorithms remain in their own processors.
 use crate::{
+    circuit, circuit_params,
     ultra_filters::{FilterConfig, FilterRack},
     ultra_modulation::{EnvelopeConfig, LfoConfig, Modulator},
     ultra_params::*,
@@ -11,6 +12,7 @@ pub(crate) struct EngineMod {
     pub offsets: [f32; 7],
     pub fm_hz: f32,
     pub bend_offsets: [f32; 2],
+    pub pitch_scale: Option<f64>,
     pub external_voice_amp: bool,
     pub stepped_pitch: bool,
 }
@@ -127,20 +129,56 @@ impl Lane {
         });
     }
 }
+pub(crate) struct LfoDisplay {
+    pub phase: AtomicU32,
+    pub hz: AtomicU32,
+    pub history: [AtomicU32; ultra_modulation::HOLD_STEPS],
+}
+
+impl LfoDisplay {
+    fn clear(&self) {
+        self.phase.store(0, Ordering::Relaxed);
+        self.hz.store(0, Ordering::Relaxed);
+        for value in &self.history {
+            value.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
 pub struct UltraDisplay {
+    pub(crate) lfos: [LfoDisplay; 4],
     pub(crate) engines: [Arc<DisplayState>; 3],
+    offsets: [AtomicU32; SPECTRAL_END],
+    ring_values: [[AtomicU32; 2]; 3],
     pub(crate) sources: [AtomicU32; LOCAL_SOURCE_COUNT],
+    pub(crate) circuit_values: [[AtomicU32;circuit::WIDTH];2],
+    pub(crate) circuit_trace: [[[AtomicU32; 2]; crate::ultra_filters::TRACE_LEN]; 2],
     pub(crate) filter_values: [AtomicU32; 4],
+    pub(crate) filter_wet: [AtomicU32; 2],
     pub(crate) fm_depths: [AtomicU32; 6],
+    pub(crate) wave_fm_values: [[AtomicU32; 2]; 3],
     pub(crate) pitch: AtomicU32,
     pub(crate) confidence: AtomicU32,
 }
 impl Default for UltraDisplay {
     fn default() -> Self {
         Self {
+            lfos: std::array::from_fn(|_| LfoDisplay {
+                phase: AtomicU32::new(0),
+                hz: AtomicU32::new(0),
+                history: std::array::from_fn(|_| AtomicU32::new(0)),
+            }),
             engines: std::array::from_fn(|_| Arc::new(DisplayState::default())),
+            offsets: std::array::from_fn(|_| AtomicU32::new(0)),
+            ring_values: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits()))),
             sources: std::array::from_fn(|_| AtomicU32::new(0)),
+            circuit_values: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits()))),
+            circuit_trace: std::array::from_fn(|_| {
+                std::array::from_fn(|_| [AtomicU32::new(0), AtomicU32::new(0)])
+            }),
             filter_values: std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits())),
+            filter_wet: std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits())),
+            wave_fm_values: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits()))),
             fm_depths: std::array::from_fn(|_| AtomicU32::new(f32::NAN.to_bits())),
             pitch: AtomicU32::new(0),
             confidence: AtomicU32::new(0),
@@ -156,8 +194,43 @@ impl UltraDisplay {
         }
     }
 
+    pub(crate) fn live_offset(&self, target: usize) -> Option<f32> {
+        let offset = f32::from_bits(self.offsets[target].load(Ordering::Relaxed));
+        (offset != 0.0 && offset.is_finite()).then_some(offset)
+    }
+
+    pub(crate) fn live_value(&self, target: usize, param: &FloatParam) -> Option<f32> {
+        self.live_offset(target).map(|offset| modulated_knob(param, offset))
+    }
+
+    pub(crate) fn ring_value(&self, lane: usize, index: usize) -> Option<f32> {
+        let value = f32::from_bits(self.ring_values[lane][index].load(Ordering::Relaxed));
+        value.is_finite().then_some(value)
+    }
+
     pub(crate) fn clear_modulated_knobs(&self) {
+        for lfo in &self.lfos {
+            lfo.clear();
+        }
+        for sample in self.circuit_trace.iter().flatten().flatten() {
+            sample.store(0, Ordering::Relaxed);
+        }
+        for offset in &self.offsets {
+            offset.store(0, Ordering::Relaxed);
+        }
+        for value in self.ring_values.iter().chain(&self.wave_fm_values).flatten() {
+            value.store(f32::NAN.to_bits(), Ordering::Relaxed);
+        }
+        for v in self.circuit_values.iter().flatten(){v.store(f32::NAN.to_bits(),Ordering::Relaxed);}
+        for value in &self.filter_wet {
+            value.store(f32::NAN.to_bits(), Ordering::Relaxed);
+        }
         self.set_modulated_knobs([f32::NAN; 4], [f32::NAN; 6]);
+        for engine in &self.engines {
+            engine.effective_feedback.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            engine.effective_pitch.store(f32::NAN.to_bits(), Ordering::Relaxed);
+            engine.effective_output.store(f32::NAN.to_bits(), Ordering::Relaxed);
+        }
     }
 
     fn set_modulated_knobs(&self, filters: [f32; 4], fm: [f32; 6]) {
@@ -169,6 +242,11 @@ impl UltraDisplay {
         {
             display.store(value.to_bits(), Ordering::Relaxed);
         }
+    }
+
+    pub(crate) fn filter_mix(&self, bank: usize) -> Option<f32> {
+        let value = f32::from_bits(self.filter_wet[bank].load(Ordering::Relaxed));
+        value.is_finite().then_some(value)
     }
 
     pub(crate) fn filter_value(&self, filter: usize, parameter: usize) -> Option<f32> {
@@ -195,21 +273,190 @@ pub(crate) struct RenderSettings {
     output_depths: [[f32; 4]; 3],
 }
 
+// Feed 0 is the existing signal, 1 the raw stereo host, then the ten
+// generated signals. Read the actual per-sample values, never the UI meters.
+fn feed_sample(feed: usize, host: [f32; 2], sources: &[f32; LOCAL_SOURCE_COUNT]) -> [f32; 2] {
+    match feed {
+        1 => host,
+        2..=9 => [sources[feed - 2]; 2],
+        10..=11 => [sources[38 + feed - 10]; 2],
+        _ => [0.; 2],
+    }
+}
+
+// A cable change fades the routing gains, never the waveform itself.
+#[derive(Clone, Copy, Default)]
+struct FeedSwitch { current: usize, previous: usize, mix: f32, initialized: bool }
+impl FeedSwitch {
+    fn frame(&mut self, next: usize, step: f32, host: [f32;2], sources: &[f32; LOCAL_SOURCE_COUNT]) -> (f32, [f32;2]) {
+        if !self.initialized {
+            *self = Self { current:next, previous:next, mix:1., initialized:true };
+        } else if self.current != next && self.mix >= 1. {
+            self.previous = self.current;
+            self.current = next;
+            self.mix = 0.;
+        }
+        let sample = feed_sample(self.current,host,sources);
+        let original = if self.current == 0 { 1. } else { 0. };
+        if self.mix >= 1. { return (original,sample); }
+        self.mix = (self.mix + step).min(1.);
+        let old = feed_sample(self.previous,host,sources);
+        let a = 1. - self.mix;
+        (original*self.mix + if self.previous == 0 { a } else { 0. },
+         std::array::from_fn(|ch| sample[ch]*self.mix + old[ch]*a))
+    }
+}
+
+/// A private sine or a shared LFO drives the circuit rate in Hz.
+struct WaveFm {
+    source: i32,
+    previous: i32,
+    source_mix: f32,
+    phase: f64,
+    rate: f64,
+    amount: f32,
+    routed: [bool; 2],
+}
+
+impl WaveFm {
+    fn new(o: &OscillatorControls) -> Self {
+        let source = o.fm_source.value();
+        Self {
+            source, previous: source, source_mix: 1., phase: 0.,
+            rate: f64::from(o.fm_rate.value()), amount: 0., routed: [false; 2],
+        }
+    }
+
+    fn frame(
+        &mut self, o: &OscillatorControls, offsets: [f32; 2], lfos: &[f32],
+        sr: f32, smooth: f32, step: f32,
+    ) -> f32 {
+        let source = o.fm_source.value();
+        if source != self.source && self.source_mix == 1. {
+            self.previous = self.source;
+            self.source = source;
+            self.source_mix = 0.;
+        }
+        self.source_mix = (self.source_mix + step).min(1.);
+        self.routed = offsets.map(|value| value != 0.);
+        let amount = if o.uses_fm_amount() {
+            modulated_knob(&o.fm_amount, offsets[0])
+        } else {
+            0.
+        };
+        self.amount += (amount - self.amount) * smooth;
+        let rate = f64::from(modulated_knob(&o.fm_rate, offsets[1]));
+        self.rate += (rate - self.rate) * f64::from(smooth);
+        let phase = self.phase;
+        let hz = self.rate.min(f64::from(ultra_modulation::max_modulator_hz(sr)));
+        self.phase = (phase + hz / f64::from(sr)).fract();
+        if self.amount == 0. {
+            return 0.;
+        }
+        let wave = |source| {
+            if source >= FM_LFO_START {
+                lfos[(source - FM_LFO_START) as usize]
+            } else {
+                (std::f64::consts::TAU * phase).sin() as f32
+            }
+        };
+        let current = wave(self.source);
+        let sample = if self.source_mix == 1. {
+            current
+        } else {
+            wave(self.previous) * (1. - self.source_mix) + current * self.source_mix
+        };
+        self.amount * sample
+    }
+}
+
+/// One ring insert per oscillator. The sine only multiplies the input;
+/// it has no mixer output of its own.
+struct RingMod {
+    source: RingSource,
+    previous: RingSource,
+    source_mix: f32,
+    mix: f32,
+    phase: f64,
+    rate: f64,
+}
+
+impl RingMod {
+    fn new(lane: usize, controls: &OscillatorControls) -> Self {
+        let source = controls.ring_source_for(lane);
+        Self {
+            source,
+            previous: source,
+            source_mix: 1.0,
+            mix: controls.effective_ring_amount(0.0),
+            phase: 0.0,
+            rate: f64::from(controls.ring_rate.value()),
+        }
+    }
+
+    fn frame(
+        &mut self,
+        lane: usize,
+        raw: &[[f32; 2]; 3],
+        lfos: &[f32],
+        controls: &OscillatorControls,
+        offsets: [f32; 2],
+        sample_rate: f32,
+        step: f32,
+    ) -> [f32; 2] {
+        let source = controls.ring_source_for(lane);
+        if source != self.source && self.source_mix == 1.0 {
+            self.previous = self.source;
+            self.source = source;
+            self.source_mix = 0.0;
+        }
+        self.source_mix = (self.source_mix + step).min(1.0);
+        self.mix += (controls.effective_ring_amount(offsets[0]) - self.mix).clamp(-step, step);
+
+        // Keep phase continuous across bypass and source changes. Smooth rate
+        // automation separately from the dry/wet and source crossfades.
+        let rate = f64::from(modulated_knob(&controls.ring_rate, offsets[1]));
+        self.rate += (rate - self.rate) * f64::from(step);
+        let phase = self.phase;
+        let hz = self.rate.min(f64::from(ultra_modulation::max_modulator_hz(sample_rate)));
+        self.phase = (phase + hz / f64::from(sample_rate)).fract();
+        if self.mix == 0.0 {
+            return raw[lane];
+        }
+        let signal = |source| match source {
+            RingSource::Sine => [(phase * std::f64::consts::TAU).sin() as f32; 2],
+            RingSource::Oscillator(index) => raw[index],
+            RingSource::Lfo(index) => [lfos[index]; 2],
+        };
+        let current = signal(self.source);
+        let previous = if self.source_mix < 1.0 {
+            signal(self.previous)
+        } else {
+            current
+        };
+        std::array::from_fn(|ch| {
+            let carrier = previous[ch] * (1.0 - self.source_mix) + current[ch] * self.source_mix;
+            let input = raw[lane][ch];
+            input * (1.0 - self.mix) + input * carrier * self.mix
+        })
+    }
+}
+
 pub(crate) struct Runtime {
     lanes: [Lane; 3],
     span: u64,
     modulator: Modulator,
     motion: surprise_controls::motion::Runtime,
     motion_sr: f32,
-    filters: FilterRack<3>,
+    filters: FilterRack<5>,
+    circuit_values:[[f32;circuit::WIDTH];2],
+    feeds: [FeedSwitch; 5],
     bypass_input:surprise_dsp::Delay,
     filter_latency:usize,
     previous: [[f32; 2]; 3],
     fm: [f32; 6],
-    ring_mix: [f32; 3],
-    ring_sources: [usize; 3],
-    ring_old_sources: [usize; 3],
-    ring_source_mix: [f32; 3],
+    wave_fm: [WaveFm; 3],
+    rings: [RingMod; 3],
     step: f32,
     fm_smooth: f32,
     master_smooth: f32,
@@ -220,6 +467,10 @@ pub(crate) struct Runtime {
     head_tick: usize,
     modulated_sources: bool,
     source_offsets: [f32; TARGET_LABELS.len() - ENVELOPE_TARGET_START],
+    last_offsets: [f32; SPECTRAL_END],
+    ring_rate_offsets: [f32; 3],
+    pitch_offsets: [f32; 3],
+    filter_wet_offsets: [f32; 2],
     peaks: [f32; 3],
 }
 
@@ -246,14 +497,17 @@ impl Runtime {
             modulator: Modulator::new(sr),
             motion: Default::default(),
             motion_sr: sr,
-            filters:FilterRack::with_configuration(sr,offline,maximum_block,std::array::from_fn(|i|c.filters[i].surprise.meter.clone())),
+            feeds: Default::default(),
+            circuit_values:[[f32::NAN;circuit::WIDTH];2],
+            filters: FilterRack::with_configuration(
+                sr, offline, maximum_block,
+                std::array::from_fn(|i| c.filters[i].surprise.meter.clone()),
+            ),
             bypass_input:surprise_dsp::Delay::new(surprise_dsp::MAX_LATENCY),filter_latency:0,
             previous: [[0.; 2]; 3],
             fm: [0.; 6],
-            ring_mix: std::array::from_fn(|i| c.oscillators[i].effective_ring_amount(0.0)),
-            ring_sources: std::array::from_fn(|i| c.oscillators[i].ring_source_index(i)),
-            ring_old_sources: std::array::from_fn(|i| c.oscillators[i].ring_source_index(i)),
-            ring_source_mix: [1.; 3],
+            wave_fm: std::array::from_fn(|i| WaveFm::new(&c.oscillators[i])),
+            rings: std::array::from_fn(|i| RingMod::new(i, &c.oscillators[i])),
             step: 1. / (0.02 * sr),
             fm_smooth: 1. - (-1. / (0.01 * sr)).exp(),
             master_smooth: 1. - (-1. / (0.015 * sr)).exp(),
@@ -264,30 +518,40 @@ impl Runtime {
             head_tick: 0,
             modulated_sources: false,
             source_offsets: [0.; TARGET_LABELS.len() - ENVELOPE_TARGET_START],
+            last_offsets: [0.; SPECTRAL_END],
+            ring_rate_offsets: [0.; 3],
+            pitch_offsets: [0.; 3],
+            filter_wet_offsets: [0.; 2],
             peaks: [0.; 3],
         }
     }
-    pub(crate) fn prediction_latency(&self,c:&UltraControls)->u32{self.filters.latency_samples_with_windows(c.filters.each_ref().map(|f|f.spectral_kind()),c.filters.each_ref().map(|f|f.spectral_window()),c.filter_order.value()as u8)as u32}
-    pub(crate) fn reset_prediction(&mut self){self.filters.reset_prediction();self.bypass_input.clear();}
+    pub(crate) fn filter_latency(&self,c:&UltraControls)->u32{
+        self.filters.latency_samples(&c.filters, c.filter_order.value() as u8) as u32
+    }
+    pub(crate) fn reset_filters(&mut self){self.filters.reset();self.bypass_input.clear();}
     pub(crate) fn reset(&mut self, c: &UltraControls) {
         for (lane, p) in self.lanes.iter_mut().zip(&c.oscillators) {
             lane.reset(p);
         }
         self.modulator.reset();
+        self.feeds = Default::default();
+        self.circuit_values=[[f32::NAN;circuit::WIDTH];2];
         self.filters.reset();
         self.bypass_input.clear();self.filter_latency=0;
         self.previous = [[0.; 2]; 3];
         self.fm = [0.; 6];
-        self.ring_mix = std::array::from_fn(|i| c.oscillators[i].effective_ring_amount(0.0));
-        self.ring_sources = std::array::from_fn(|i| c.oscillators[i].ring_source_index(i));
-        self.ring_old_sources = self.ring_sources;
-        self.ring_source_mix = [1.; 3];
+        self.wave_fm = std::array::from_fn(|i| WaveFm::new(&c.oscillators[i]));
+        self.rings = std::array::from_fn(|i| RingMod::new(i, &c.oscillators[i]));
         self.motion=Default::default();
         self.sources = [0.; LOCAL_SOURCE_COUNT];
         self.rack_signals.fill(0.);
         self.head_tick = 0;
         self.modulated_sources = false;
         self.source_offsets.fill(0.0);
+        self.last_offsets.fill(0.0);
+        self.ring_rate_offsets.fill(0.0);
+        self.pitch_offsets.fill(0.0);
+        self.filter_wet_offsets.fill(0.0);
         self.peaks = [0.; 3];
         self.master = c.master.value();
         self.bypass = if c.bypass.value() { 1. } else { 0. };
@@ -347,7 +611,15 @@ impl Runtime {
         let mut settings = RenderSettings {
             motion: surprise_controls::motion::Config::new(&c.motion),
             engines: std::array::from_fn(|i| {
-                EngineSettings::read(&c.oscillators[i].engine, Some(self.span))
+                let osc = &c.oscillators[i];
+                let mut engine = EngineSettings::read(&osc.engine, Some(self.span));
+                // Internal sources are mono. A previous Side selection must
+                // never null them, including after host automation.
+                if osc.audio_feed.value() != 0 {
+                    engine.original.source = ifs_dsp::Source::Mid;
+                    engine.su3.source = ifs_dsp::Source::Mid;
+                }
+                engine
             }),
             envelopes,
             lfos,
@@ -369,7 +641,7 @@ impl Runtime {
                 depth,
             };
             settings.route_count += 1;
-            settings.modulates_sources |= target >= ENVELOPE_TARGET_START;
+            settings.modulates_sources |= (ENVELOPE_TARGET_START..BASE_TARGET_END).contains(&target);
             if source <= 4 && matches!(target, 7 | 15 | 23) {
                 settings.output_depths[target / 8][source - 1] += depth;
             }
@@ -427,7 +699,17 @@ impl Runtime {
         use mirror_rack_modulation as rack;
         self.sources[10..16].copy_from_slice(&self.rack_signals[rack::HEAD_COLOR..rack::HEAD_COLOR + 6]);
         self.sources[16..34].copy_from_slice(&self.rack_signals[rack::HEAD_RGB..rack::HEAD_RGB + 18]);
-        let mut dest = [0.0f32; TARGET_LABELS.len()];
+        // Read the note pitch before routing this sample so a pitch-to-rate
+        // connection cannot feed its own result back into the tracker.
+        for (i, osc) in c.oscillators.iter().enumerate() {
+            let rate = if osc.trigger.value() == 1 && osc.enabled.value() {
+                self.lanes[i].midi.latest_rate_with_scale(&osc.engine, settings.engines[i].pitch_scale)
+            } else {
+                None
+            };
+            self.sources[MIDI_PITCH_START - 1 + i] = rate.map_or(0., ultra_modulation::pitch_value);
+        }
+        let mut dest = [0.0f32; TARGET_END];
         let mut voice_output_other = [0.0; 3];
         for offset in external.iter() {
             let target = offset.target as usize;
@@ -445,6 +727,11 @@ impl Runtime {
                 voice_output_other[route.target / 8] += contribution;
             }
         }
+        // Publish the last sample of each span, including summed rack and local routes.
+        self.last_offsets.copy_from_slice(&dest[..SPECTRAL_END]);
+        self.ring_rate_offsets.copy_from_slice(&dest[RING_RATE_START..PITCH_BEND_START]);
+        self.pitch_offsets.copy_from_slice(&dest[PITCH_BEND_START..FILTER_WET_START]);
+        self.filter_wet_offsets.copy_from_slice(&dest[FILTER_WET_START..FM_SINE_START]);
         // Modulators use the previous sample's offsets. This defines timing
         // for reciprocal connections and lets a source modulate its own rate.
         let external_modulates_sources = external.iter().any(|offset| {
@@ -452,7 +739,7 @@ impl Runtime {
         });
         if self.modulated_sources || settings.modulates_sources || external_modulates_sources {
             self.source_offsets
-                .copy_from_slice(&dest[ENVELOPE_TARGET_START..]);
+                .copy_from_slice(&dest[ENVELOPE_TARGET_START..BASE_TARGET_END]);
         }
         self.modulated_sources = settings.modulates_sources || external_modulates_sources;
         let step = self.step;
@@ -460,20 +747,31 @@ impl Runtime {
             offsets: std::array::from_fn(|j| dest[1 + i * 8 + j]),
             fm_hz: external.get(rack::FM_INPUT_BASE + i as u32).clamp(-4., 4.) * 4000.,
             bend_offsets: std::array::from_fn(|j| dest[BEND_RANGE_TARGET_START + i * 2 + j]),
+            pitch_scale: (self.pitch_offsets[i] != 0.).then(|| {
+                pitch_ratio(c.oscillators[i].engine.modulated_pitch(self.pitch_offsets[i]))
+            }),
             external_voice_amp: false,
             stepped_pitch: false,
         });
-        // One sample of delay defines mutual FM without algebraic loops or ordering bias.
-        for (i, (src, dst)) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)]
-            .into_iter()
-            .enumerate()
-        {
-            self.fm[i] += ((c.fm[i].depth.value() + dest[FM_TARGET_START + i] * 4000.0)
-                .clamp(-4000.0, 4000.0)
-                - self.fm[i])
-                * self.fm_smooth;
-            modulation[dst].fm_hz +=
-                (self.previous[src][0] + self.previous[src][1]) * 0.5 * self.fm[i];
+        // Read the previous output for both directions of reciprocal FM.
+        for (dst, inputs) in FM_INPUTS.iter().enumerate() {
+            let o = &c.oscillators[dst];
+            let source = o.fm_source.value();
+            let start = FM_SINE_START + dst * 2;
+            modulation[dst].fm_hz += self.wave_fm[dst].frame(
+                o, [dest[start], dest[start + 1]], &self.sources[4..8], self.motion_sr, self.fm_smooth, step,
+            );
+            for (slot, &i) in inputs.iter().enumerate() {
+                let src = OscillatorControls::RING_SOURCES[dst][slot];
+                let depth = if source == 0 || source == 2 + slot as i32 {
+                    (c.fm[i].depth.value() + dest[FM_TARGET_START + i] * 4000.).clamp(-4000., 4000.)
+                } else {
+                    0.
+                };
+                self.fm[i] += (depth - self.fm[i]) * self.fm_smooth;
+                modulation[dst].fm_hz +=
+                    (self.previous[src][0] + self.previous[src][1]) * 0.5 * self.fm[i];
+            }
         }
         for (i, lane) in self.lanes.iter_mut().enumerate() {
             let depths = settings.output_depths[i];
@@ -486,8 +784,11 @@ impl Runtime {
                         depths,
                         other_offset: voice_output_other[i],
                     });
+            let feed = c.oscillators[i].audio_feed.value() as usize;
+            let (dry, generated) = self.feeds[i].frame(if feed==0 {0} else {feed+1}, step, input, &self.sources);
+            let audio = if dry==1. { input } else { std::array::from_fn(|ch| input[ch]*dry+generated[ch]) };
             lane.frame(
-                input,
+                audio,
                 &c.oscillators[i],
                 &settings.engines[i],
                 modulation[i],
@@ -496,32 +797,15 @@ impl Runtime {
             );
         }
         let raw: [[f32; 2]; 3] = std::array::from_fn(|i| self.lanes[i].tap);
-        // Ring modulation is an insert on each oscillator. Every multiplication
-        // reads pre-ring signals, so mutual ring modulation has no order bias.
-        let signals = std::array::from_fn(|i| {
+        // Oscillator sources use pre-ring taps, so reciprocal pairs have no
+        // order bias. Both sources follow this lane's normal mixer and filters.
+        let signals: [[f32; 2]; 3] = std::array::from_fn(|i| {
             let bank = &c.oscillators[i];
-            let source = c.oscillators[i].ring_source_index(i);
-            if source != self.ring_sources[i] {
-                self.ring_old_sources[i] = self.ring_sources[i];
-                self.ring_sources[i] = source;
-                self.ring_source_mix[i] = 0.;
-            }
-            self.ring_source_mix[i] = (self.ring_source_mix[i] + step).min(1.);
-            self.ring_mix[i] +=
-                (bank.effective_ring_amount(dest[30 + i]) - self.ring_mix[i]).clamp(-step, step);
+            let offsets = [dest[30 + i], dest[RING_RATE_START + i]];
+            let inserted = self.rings[i].frame(i, &raw, &self.sources[4..8], bank, offsets, self.motion_sr, step);
             let pan = (bank.pan.value() + dest[8 + i * 8]).clamp(-1., 1.);
             let level = (bank.level.value() + dest[MIXER_LEVEL_TARGET_START + i]).clamp(0., 1.);
             let gains = [(1. - pan).sqrt(), (1. + pan).sqrt()];
-            let inserted = if self.ring_mix[i] == 0.0 {
-                raw[i]
-            } else {
-                std::array::from_fn(|ch| {
-                    let carrier = raw[self.ring_old_sources[i]][ch]
-                        * (1. - self.ring_source_mix[i])
-                        + raw[source][ch] * self.ring_source_mix[i];
-                    raw[i][ch] * (1. - self.ring_mix[i]) + raw[i][ch] * carrier * self.ring_mix[i]
-                })
-            };
             self.previous[i] = inserted;
             std::array::from_fn(|ch| inserted[ch] * level * gains[ch])
         });
@@ -535,7 +819,17 @@ impl Runtime {
             FilterConfig {
                 enabled: p.enabled.value(),
                 mode: p.mode(),
-                prediction:p.prediction_modulated(&dest[crate::ultra_params::SPECTRAL_TARGET_START+i*36..crate::ultra_params::SPECTRAL_TARGET_START+(i+1)*36]),
+                spectral: p.spectral_kind().map(|kind| {
+                    let start = spectral_start(i, kind);
+                    p.spectral_settings(kind, &dest[start..start + 9])
+                }),
+                circuit: if let Some(k)=p.design(){
+                    let start=circuit_params::first(i,k);
+                    let offsets=&dest[start..start+circuit::WIDTH];
+                    let settings=p.banks[k].read(offsets,p.oversample.value());
+                    self.circuit_values[i]=std::array::from_fn(|j|if offsets[j]!=0.{settings.values[j]}else{f32::NAN});
+                    settings
+                } else {Default::default()},
                 cutoff: (if cutoff_offset == 0. {
                     p.cutoff.value()
                 } else {
@@ -543,13 +837,28 @@ impl Runtime {
                 })
                 .clamp(20., 20000.),
                 resonance: (p.resonance.value() + resonance_offset).clamp(0., 1.),
+                wet: (p.wet.value() + self.filter_wet_offsets[i]).clamp(0., 1.),
             }
         });
-        let routes = std::array::from_fn(|i| c.oscillators[i].route.value() as u8);
-        let filter_latency=self.prediction_latency(c)as usize;if filter_latency!=self.filter_latency{self.bypass_input.clear();self.filter_latency=filter_latency;}let delayed_input=self.bypass_input.frame(input,filter_latency);
+        // Two extra inputs use the same parallel/serial and latency paths as
+        // oscillator sends. Direct lanes and the other filter remain independent.
+        let mut buses = [signals[0], signals[1], signals[2], [0.;2], [0.;2]];
+        let routes = [c.oscillators[0].route.value() as u8, c.oscillators[1].route.value() as u8,
+                      c.oscillators[2].route.value() as u8, 1, 2];
+        for bus in 0..2 {
+            let feed = c.filters[bus].audio_feed.value() as usize;
+            let (gain, audio) = self.feeds[3+bus].frame(feed, step, input, &self.sources);
+            if gain != 1. {
+                for i in 0..3 {
+                    if routes[i] as usize == bus+1 { buses[i] = signals[i].map(|x| x*gain); }
+                }
+            }
+            buses[3+bus]=audio;
+        }
+        let filter_latency=self.filter_latency(c)as usize;if filter_latency!=self.filter_latency{self.bypass_input.clear();self.filter_latency=filter_latency;}let delayed_input=self.bypass_input.frame(input,filter_latency);
         let sum = self
             .filters
-            .process(signals, routes, c.filter_order.value() as u8, configs);
+            .process(buses, routes, c.filter_order.value() as u8, configs);
         self.master +=
             ((c.master.value() + dest[29]).clamp(0., 1.) - self.master) * self.master_smooth;
         self.bypass += ((if c.bypass.value() { 1. } else { 0. }) - self.bypass).clamp(-step, step);
@@ -573,6 +882,8 @@ impl Runtime {
         self.rack_signals[rack::LFO..rack::LFO + 4].copy_from_slice(&self.sources[4..8]);
         self.rack_signals[rack::INPUT_AMPLITUDE] = self.sources[8];
         self.rack_signals[rack::INPUT_PITCH] = self.sources[9];
+        self.rack_signals[RACK_MIDI_PITCH..RACK_MIDI_PITCH + 3]
+            .copy_from_slice(&self.sources[MIDI_PITCH_START - 1..]);
         self.rack_signals[rack::OUTPUT_AUDIO] = (output[0] + output[1]) * 0.5;
         for (lane, sample) in raw.into_iter().enumerate() {
             self.rack_signals[rack::OSC_AUDIO + lane] = (sample[0] + sample[1]) * 0.5;
@@ -603,9 +914,17 @@ impl Runtime {
     pub(crate) fn publish(&mut self, c: &UltraControls, d: &UltraDisplay) {
         // Publish applied values for assigned routes, including when the
         // source has returned to zero. The editor otherwise shows the base.
+        for (dst, value) in d.offsets.iter().zip(self.last_offsets) {
+            dst.store(value.to_bits(), Ordering::Relaxed);
+        }
         let filter_targets = self.filters.parameter_targets();
         let mut filter_values = [f32::NAN; 4];
         let mut fm_depths = [f32::NAN; 6];
+        let mut wave_routed = self.wave_fm.each_ref().map(|sine| sine.routed);
+        let mut ring_routed = std::array::from_fn::<_, 3, _>(|i| [
+            self.last_offsets[30 + i] != 0.,
+            self.ring_rate_offsets[i] != 0.,
+        ]);
         for route in &c.routes {
             if !(1..=self.sources.len()).contains(&route.source_index())
                 || route.amount.value() == 0.0
@@ -613,7 +932,14 @@ impl Runtime {
                 continue;
             }
             let target = route.target_index();
-            if (FILTER_TARGET_START..FILTER_TARGET_START + filter_values.len()).contains(&target) {
+            if (FM_SINE_START..TARGET_END).contains(&target) {
+                let slot = target - FM_SINE_START;
+                wave_routed[slot / 2][slot % 2] = true;
+            } else if (30..33).contains(&target) {
+                ring_routed[target - 30][0] = true;
+            } else if (RING_RATE_START..PITCH_BEND_START).contains(&target) {
+                ring_routed[target - RING_RATE_START][1] = true;
+            } else if (FILTER_TARGET_START..FILTER_TARGET_START + filter_values.len()).contains(&target) {
                 let i = target - FILTER_TARGET_START;
                 if filter_targets[i] >= 0.0 {
                     filter_values[i] = filter_targets[i];
@@ -624,21 +950,61 @@ impl Runtime {
             }
         }
         d.set_modulated_knobs(filter_values, fm_depths);
+        for (i, sine) in self.wave_fm.iter().enumerate() {
+            for (j, value) in [sine.amount, sine.rate as f32].into_iter().enumerate() {
+                let live = if wave_routed[i][j] && c.modulation_target_available(FM_SINE_START + i * 2 + j) {
+                    value
+                } else {
+                    f32::NAN
+                };
+                d.wave_fm_values[i][j].store(live.to_bits(), Ordering::Relaxed);
+            }
+        }
+        for (i, ring) in self.rings.iter().enumerate() {
+            let values = [ring.mix, ring.rate as f32];
+            for (j, value) in values.into_iter().enumerate() {
+                let live = if ring_routed[i][j] { value } else { f32::NAN };
+                d.ring_values[i][j].store(live.to_bits(), Ordering::Relaxed);
+            }
+        }
+        for i in 0..2 {
+            let offset = self.filter_wet_offsets[i];
+            let wet = if offset == 0. { f32::NAN } else { (c.filters[i].wet.value() + offset).clamp(0., 1.) };
+            d.filter_wet[i].store(wet.to_bits(), Ordering::Relaxed);
+            if c.filters[i].design().is_some() {
+                for (dst, sample) in d.circuit_trace[i].iter().zip(self.filters.circuit_trace(i)) {
+                    for (channel, value) in dst.iter().zip(sample) {
+                        channel.store(value.to_bits(), Ordering::Relaxed);
+                    }
+                }
+                for (dst,v) in d.circuit_values[i].iter().zip(self.circuit_values[i]) {
+                    dst.store(v.to_bits(),Ordering::Relaxed);
+                }
+            }
+        }
         for i in 0..3 {
             let lane = &mut self.lanes[i];
             let bank = &c.oscillators[i];
             let display = &d.engines[i];
             let peak = std::mem::take(&mut self.peaks[i]);
+            let pitch = (self.pitch_offsets[i] != 0.)
+                .then(|| bank.engine.modulated_pitch(self.pitch_offsets[i]));
+            display.effective_pitch.store(pitch.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
             if !display.open.load(Ordering::Relaxed) {
                 continue;
             }
-            let output = if !bank.enabled.value() {
-                None
+            let mode = bank.engine.mode.value();
+            let (feedback, output) = if !bank.enabled.value() {
+                (None, None)
             } else if bank.trigger.value() == 0 {
-                lane.free.modulated_free_output()
+                (lane.free.modulated_feedback(mode), lane.free.modulated_free_output())
             } else {
-                lane.midi.effective_output_level()
+                (lane.midi.effective_feedback(mode), lane.midi.effective_output_level())
             };
+            display.effective_feedback.store(
+                feedback.unwrap_or(f32::NAN).to_bits(),
+                Ordering::Relaxed,
+            );
             display
                 .effective_output
                 .store(output.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
@@ -667,11 +1033,12 @@ impl Runtime {
             display
                 .midi_notes
                 .store(lane.midi.active_notes() as u32, Ordering::Relaxed);
+            let scale = pitch.map_or_else(|| bank.engine.pitch_scale(), pitch_ratio);
             display.midi_rate.store(
                 (if bank.trigger.value() == 2 {
-                    bank.engine.visual_rate() * bank.engine.octave_scale()
+                    bank.engine.pitched_rate_with_scale(bank.engine.visual_rate(), self.motion_sr, scale)
                 } else {
-                    lane.midi.latest_rate(&bank.engine).unwrap_or(0.)
+                    lane.midi.latest_rate_with_scale(&bank.engine, scale).unwrap_or(0.)
                 })
                 .to_bits(),
                 Ordering::Relaxed,
@@ -679,6 +1046,16 @@ impl Runtime {
         }
         for (dst, src) in d.sources.iter().zip(self.sources) {
             dst.store(src.to_bits(), Ordering::Relaxed);
+        }
+        for (i, display) in d.lfos.iter().enumerate() {
+            let (phase, hz, history) = self.modulator.lfo_display(i);
+            display.phase.store(phase.to_bits(), Ordering::Relaxed);
+            display.hz.store(hz.to_bits(), Ordering::Relaxed);
+            if c.lfos[i].shape.value() == 4 {
+                for (dst, value) in display.history.iter().zip(history) {
+                    dst.store(value.to_bits(), Ordering::Relaxed);
+                }
+            }
         }
         d.pitch
             .store(self.modulator.pitch_hz().to_bits(), Ordering::Relaxed);
@@ -692,7 +1069,7 @@ pub struct ColorDistortionUltra {
     pub(crate) controls: Arc<UltraControls>,
     pub(crate) display: Arc<UltraDisplay>,
     runtime: Box<Runtime>,
-    prediction_clock:surprise_dsp::Transport,
+    transport_clock:surprise_dsp::Transport,
 }
 impl Default for ColorDistortionUltra {
     fn default() -> Self {
@@ -701,7 +1078,7 @@ impl Default for ColorDistortionUltra {
         ));
         Self {
             runtime: Box::new(Runtime::new(48000., &controls)),
-            prediction_clock:Default::default(),
+            transport_clock:Default::default(),
             controls,
             display: Arc::new(UltraDisplay::default()),
         }
@@ -713,7 +1090,7 @@ impl Plugin for ColorDistortionUltra {
     } else {
         "Color Distortion Original (audio)"
     };
-    const VENDOR: &'static str = "Mira";
+    const VENDOR: &'static str = InterferenceFeedback::VENDOR;
     const URL: &'static str = "https://prismals.net";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -731,7 +1108,6 @@ impl Plugin for ColorDistortionUltra {
             .params
             .retain(|id, _| !crate::presets::is_retired_ultra_param(id));
         for filter in 1..=2 {
-            state.params.entry(format!("filter_temporal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_gravity_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_thermal_{filter}")).or_insert(ParamValue::Bool(false));state.params.entry(format!("filter_surprise_{filter}")).or_insert(ParamValue::Bool(false));
             state
                 .params
                 .entry(format!("filter_comb_{filter}"))
@@ -754,10 +1130,6 @@ impl Plugin for ColorDistortionUltra {
                 .params
                 .entry(format!("engine_moth_mode_{oscillator}"))
                 .or_insert(ParamValue::I32(0));
-            state
-                .params
-                .entry(format!("engine_octave_down_{oscillator}"))
-                .or_insert(ParamValue::Bool(false));
             state
                 .params
                 .entry(format!("engine_glissando_ms_{oscillator}"))
@@ -804,7 +1176,7 @@ impl Plugin for ColorDistortionUltra {
             return false;
         }
         self.runtime = Box::new(Runtime::new_config(c.sample_rate,&self.controls,c.process_mode==ProcessMode::Offline,c.max_buffer_size as usize));
-        self.prediction_clock=Default::default();
+        self.transport_clock=Default::default();
         self.display.set_sample_rate(c.sample_rate);
         true
     }
@@ -821,7 +1193,7 @@ impl Plugin for ColorDistortionUltra {
         aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let transport=context.transport();if self.prediction_clock.check(transport.playing,transport.pos_samples(),buffer.samples()){self.runtime.reset_prediction();}context.set_latency_samples(self.runtime.prediction_latency(&self.controls));
+        let transport=context.transport();if self.transport_clock.check(transport.playing,transport.pos_samples(),buffer.samples()){self.runtime.reset_filters();}context.set_latency_samples(self.runtime.filter_latency(&self.controls));
         let tempo = context.transport().tempo.unwrap_or(120.) as f32;
         let settings = self.runtime.begin_span(&self.controls, &self.display);
         let side = aux.inputs.first_mut().map(|b| b.as_slice());
@@ -901,6 +1273,55 @@ mod tests {
             velocity: 0.,
         }
     }
+    #[test]
+    fn audio_feeds_use_live_samples_and_restore_the_original_bus() {
+        let sources = std::array::from_fn(|i| (i as f32 - 20.)/20.);
+        let stereo = [-0.4,0.8];
+        let mut cable = FeedSwitch::default();
+        assert_eq!(cable.frame(0,0.25,stereo,&sources),(1.,[0.;2]));
+        for (i,index) in [0,1,2,3,4,5,6,7,38,39].into_iter().enumerate() {
+            for _ in 0..4 { cable.frame(i+2,0.25,stereo,&sources); }
+            assert_eq!(cable.frame(i+2,0.25,stereo,&sources),(0.,[sources[index];2]));
+        }
+        for _ in 0..4 { cable.frame(0,0.25,stereo,&sources); }
+        assert_eq!(cable.frame(0,0.25,stereo,&sources),(1.,[0.;2]));
+    }
+
+    #[test]
+    fn lfo_drives_oscillator_without_host_even_after_side_selection() {
+        let c = audible(0);
+        let osc = &c.oscillators[0];
+        unsafe {
+            osc.engine.source.as_ptr().set_normalized_value(1.);
+            osc.engine.wet.as_ptr().set_normalized_value(0.);
+            osc.audio_feed.as_ptr().set_normalized_value(osc.audio_feed.preview_normalized(5));
+        }
+        let mut rt = Runtime::new(8000.,&c);
+        let mut peak = 0f32;
+        for _ in 0..1024 {
+            let y=rt.frame([0.;2],&c,120.);
+            assert!(y[0].is_finite());
+            peak=peak.max(y[0].abs());
+        }
+        assert!(peak>0.001);
+    }
+
+    #[test]
+    fn filter_source_replaces_only_assigned_oscillators() {
+        let c=audible(0);
+        let osc=&c.oscillators[0];
+        unsafe {
+            osc.route.as_ptr().set_normalized_value(osc.route.preview_normalized(1));
+            let feed=&c.filters[0].audio_feed;
+            feed.as_ptr().set_normalized_value(feed.preview_normalized(1));
+        }
+        let mut rt=Runtime::new(8000.,&c);
+        let input=[0.13,-0.41];
+        for _ in 0..64 {
+            assert_eq!(rt.frame(input,&c,120.),input.map(|x| x*c.master.value()));
+        }
+    }
+
     fn audible(mode: i32) -> UltraControls {
         let mut c = UltraControls::default();
         let bank = &mut c.oscillators[0];
@@ -1105,6 +1526,14 @@ mod tests {
         ColorDistortionUltra::filter_state(&mut state);
         assert!(matches!(state.params["mod_target_1"], ParamValue::I32(25)));
         assert!(matches!(
+            state.params["filter_wet_1"],
+            ParamValue::F32(1.0)
+        ));
+        assert!(matches!(
+            state.params["filter_all_pass_1"],
+            ParamValue::Bool(false)
+        ));
+        assert!(matches!(
             state.params["filter_comb_1"],
             ParamValue::Bool(false)
         ));
@@ -1130,8 +1559,8 @@ mod tests {
                 ParamValue::I32(0)
             ));
             assert!(matches!(
-                state.params[&format!("engine_octave_down_{oscillator}")],
-                ParamValue::Bool(false)
+                state.params[&format!("engine_transpose_{oscillator}")],
+                ParamValue::F32(0.0)
             ));
             assert!(matches!(
                 state.params[&format!("engine_glissando_ms_{oscillator}")],
@@ -1190,8 +1619,8 @@ mod tests {
                 ParamValue::Bool(enabled) if enabled == (oscillator == 2)
             ));
             assert!(matches!(
-                state.params[&format!("engine_octave_down_{oscillator}")],
-                ParamValue::Bool(enabled) if enabled == (oscillator == 3)
+                state.params[&format!("engine_transpose_{oscillator}")],
+                ParamValue::F32(steps) if steps == (if oscillator == 3 { -12.0 } else { 0.0 })
             ));
         }
         assert!(matches!(
@@ -1434,6 +1863,7 @@ mod tests {
     #[test]
     fn envelope_fm_publishes_the_applied_depth_through_release() {
         let mut c = audible(0);
+        c.oscillators[1].fm_source = IntParam::new("FM", 2, IntRange::Linear { min: 0, max: 3 });
         c.routes[0].source = IntParam::new("Envelope 1", 1, IntRange::Linear { min: 0, max: 10 });
         c.routes[0].target = IntParam::new(
             "FM A to B",
@@ -1489,6 +1919,9 @@ mod tests {
             }
             let mut base = Runtime::new(48000., &clean);
             let mut fm = Runtime::new(48000., &c);
+            for o in &mut c.oscillators {
+                o.fm_source = IntParam::new("FM", 0, IntRange::Linear { min: 0, max: 3 });
+            }
             c.fm[index].depth = FloatParam::new(
                 "Depth",
                 1200.,
@@ -1525,6 +1958,7 @@ mod ring_tests {
         let mut c = UltraControls::default();
         for (i, bank) in c.oscillators.iter_mut().enumerate() {
             bank.enabled = BoolParam::new("On", true);
+            bank.ring_sine = BoolParam::new("Ring sine source", false);
             bank.trigger = IntParam::new("Trigger", 0, IntRange::Linear { min: 0, max: 2 });
             let mut e = Controls::default();
             e.rate = FloatParam::new(
@@ -1541,6 +1975,74 @@ mod ring_tests {
         }
         c
     }
+    #[test]
+    fn audio_rate_lfo_drives_fm_and_ring_from_the_same_sample() {
+        let mut c = controls();
+        let a = &mut c.oscillators[0];
+        a.fm_source = IntParam::new("FM", FM_LFO_START + 2, IntRange::Linear { min: 0, max: 7 });
+        a.fm_amount = FloatParam::new("Amount", 80., FloatRange::Linear { min: 0., max: 4000. });
+        let b = &mut c.oscillators[1];
+        b.ring_lfo = IntParam::new("LFO", 3, IntRange::Linear { min: 0, max: 4 });
+        b.ring_amount = FloatParam::new("Mix", 1., FloatRange::Linear { min: 0., max: 1. });
+        c.lfos[2].hz = FloatParam::new("Rate", 6000., FloatRange::Linear { min: 0.01, max: 20000. });
+        c.lfos[2].shape = IntParam::new("Shape", 1, IntRange::Linear { min: 0, max: 4 });
+        let mut runtime = Runtime::new(48000., &c);
+        for n in 0..2048 {
+            runtime.frame([0.; 2], &c, 120.);
+            let wave = [-1., -0.5, 0., 0.5, 1., 0.5, 0., -0.5][n % 8];
+            assert_eq!(runtime.sources[6], wave);
+            assert_eq!(runtime.lanes[0].free.modulation.fm_hz, wave * runtime.wave_fm[0].amount);
+            assert_eq!(runtime.previous[1], runtime.lanes[1].tap.map(|x| x * wave));
+        }
+        assert!(runtime.wave_fm[0].amount > 78.);
+    }
+
+    #[test]
+    fn sine_multiplies_only_its_own_lane_and_respects_the_mixer() {
+        let mut c = controls();
+        for (i, bank) in c.oscillators.iter_mut().enumerate() {
+            bank.ring_sine = BoolParam::new("Ring sine source", true);
+            bank.ring_rate = FloatParam::new("Rate", [4., 200., 12000.][i], FloatRange::Linear {
+                min: 0.1, max: MODULATOR_MAX_HZ,
+            });
+            bank.ring_amount = FloatParam::new("Mix", 1., FloatRange::Linear { min: 0., max: 1. });
+            bank.level = FloatParam::new("Level", [0.5, 0., 1.][i], FloatRange::Linear {
+                min: 0., max: 1.,
+            });
+        }
+        let mut runtime = Runtime::new(48000., &c);
+        for frame in 0..4096 {
+            let out = runtime.frame([0.; 2], &c, 120.);
+            for i in 0..3 {
+                let phase = f64::from(c.oscillators[i].ring_rate.value()) * frame as f64 / 48000.;
+                let sine = (std::f64::consts::TAU * phase).sin() as f32;
+                for ch in 0..2 {
+                    let expected = runtime.lanes[i].tap[ch] * sine;
+                    assert!((runtime.previous[i][ch] - expected).abs() < 1e-6);
+                }
+            }
+            for ch in 0..2 {
+                let expected = 0.5 * runtime.previous[0][ch] + runtime.previous[2][ch];
+                assert!((out[ch] - expected).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn sine_works_without_another_oscillator_and_never_adds_its_own_output() {
+        let mut c = UltraControls::default();
+        let bank = &mut c.oscillators[0];
+        assert_eq!(bank.ring_source_for(0), RingSource::Sine);
+        bank.ring_amount = FloatParam::new("Mix", 1., FloatRange::Linear { min: 0., max: 1. });
+        let mut ring = RingMod::new(0, bank);
+        let silent = [[0.; 2]; 3];
+        assert_eq!(ring.frame(0, &silent, &[0.; 4], bank, [0.; 2], 48000., 1. / 960.), [0.; 2]);
+        let input = [[0.25, -0.5], [0.; 2], [0.; 2]];
+        let output = ring.frame(0, &input, &[0.; 4], bank, [0.; 2], 48000., 1. / 960.);
+        assert_ne!(output, [0.; 2]);
+        assert_eq!(output[1], -2. * output[0]);
+    }
+
     #[test]
     fn ring_is_insert_on_target_and_keeps_source_unchanged() {
         let base = controls();
@@ -1602,7 +2104,7 @@ mod ring_tests {
         for _ in 0..1100 {
             runtime.frame([0.; 2], &c, 120.);
         }
-        assert_eq!(runtime.ring_mix[1], 0.65);
+        assert_eq!(runtime.rings[1].mix, 0.65);
         assert_eq!(c.oscillators[1].ring_amount.value(), 0.65);
     }
     #[test]

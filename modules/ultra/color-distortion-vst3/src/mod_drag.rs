@@ -1,14 +1,74 @@
 //! Routes a dragged modulation source through the existing host parameters.
 use crate::{
-    ultra_params::{rack_source_id, ModRoute, SOURCE_LABELS, TARGET_LABELS},
+    ultra_params::{
+        rack_source_id, ModRoute, SOURCE_LABELS, FILTER_TARGET_START, FM_TARGET_START,
+        MIXER_LEVEL_TARGET_START, PITCH_BEND_START, FILTER_WET_START,
+    },
     UltraControls,
 };
 use egui_baseview::egui::{self, Color32, Sense, Stroke, Vec2};
-use nih_plug::prelude::{Param, ParamSetter};
+use nih_plug::prelude::{FloatParam, Param, ParamSetter};
 use std::time::Duration;
 
-const START_DEPTH: f32 = 1.0;
+pub(crate) fn initial_depth(source: usize) -> f32 {
+    // Key tracking adds to the base setting. Leave room for higher notes.
+    if source >= crate::ultra_params::MIDI_PITCH_START {
+        0.25
+    } else {
+        1.0
+    }
+}
 const GLOW: Color32 = Color32::from_rgb(255, 191, 81);
+pub(crate) const RANGE_COLOR: Color32 = Color32::from_rgb(84, 211, 207);
+
+#[derive(Clone, Copy)]
+pub(crate) struct KnobRange {
+    target: usize,
+    offsets: [f32; 2],
+}
+
+impl KnobRange {
+    // The DSP applies rate and cutoff in octaves, and bipolar knobs in
+    // half-range units. Other local destinations use normalized offsets.
+    pub(crate) fn endpoints(self, param: &FloatParam, base: f32) -> [f32; 2] {
+        let octaves = match self.target {
+            1 | 9 | 17 => 8.,
+            FILTER_TARGET_START | 27 => 10.,
+            _ => 0.,
+        };
+        let half = (FM_TARGET_START..MIXER_LEVEL_TARGET_START).contains(&self.target)
+            || (PITCH_BEND_START..FILTER_WET_START).contains(&self.target);
+        self.offsets.map(|offset| {
+            if octaves != 0. {
+                param.preview_normalized(param.preview_plain(base) * (offset * octaves).exp2())
+            } else {
+                base + offset * if half { 0.5 } else { 1. }
+            }.clamp(0., 1.)
+        })
+    }
+
+    pub(crate) fn draw(self, ui: &egui::Ui, response: &egui::Response, param: &FloatParam, base: f32) {
+        let [lo, hi] = self.endpoints(param, base);
+        let center = response.rect.center();
+        let scale = response.rect.width() / 116.;
+        let radius = 48. * scale;
+        let direction = |value: f32| Vec2::angled((135. + 270. * value).to_radians());
+        let stroke = Stroke::new((3. * scale).max(1.5), RANGE_COLOR);
+        if hi > lo {
+            let count = ((hi - lo) * 72.).ceil() as usize;
+            let arc = (0..=count).map(|i| {
+                let value = lo + (hi - lo) * i as f32 / count as f32;
+                center + direction(value) * radius
+            }).collect();
+            ui.painter().add(egui::Shape::line(arc, stroke));
+        }
+        // A clipped range still has a visible endpoint at the limit.
+        for value in [lo, hi] {
+            let dir = direction(value);
+            ui.painter().line_segment([center + dir * (radius - 3. * scale), center + dir * (radius + 3. * scale)], stroke);
+        }
+    }
+}
 
 struct Source {
     owner: egui::Id,
@@ -31,14 +91,46 @@ struct PendingRoute {
 
 pub(crate) struct Routing<'a> {
     controls: &'a UltraControls,
+    pub(crate) display: &'a crate::ultra::UltraDisplay,
     setter: Option<&'a ParamSetter<'a>>,
     owner: egui::Id,
 }
 
 impl<'a> Routing<'a> {
-    pub(crate) fn new(controls: &'a UltraControls, setter: Option<&'a ParamSetter<'a>>) -> Self {
+    /// Use the assigned route depths, never a sampled audio value. A source
+    /// shared by multiple rows contributes once with its combined depth.
+    pub(crate) fn knob_range(&self, target: usize) -> Option<KnobRange> {
+        let mut depths = [0.; SOURCE_LABELS.len()];
+        for route in &self.controls.routes {
+            if route.target_index() == target {
+                depths[route.source_index()] += route.amount.value();
+            }
+        }
+        let mut offsets = [0.; 2];
+        for (source, depth) in depths.into_iter().enumerate().skip(1) {
+            if (5..=8).contains(&source) {
+                offsets[0] -= depth.abs();
+                offsets[1] += depth.abs();
+            } else {
+                offsets[0] += depth.min(0.);
+                offsets[1] += depth.max(0.);
+            }
+        }
+        (offsets != [0.; 2]).then_some(KnobRange { target, offsets })
+    }
+
+    pub(crate) fn audio_feed(&self, bank: usize) -> &nih_plug::prelude::IntParam {
+        &self.controls.oscillators[bank].audio_feed
+    }
+
+    pub(crate) fn new(
+        controls: &'a UltraControls,
+        display: &'a crate::ultra::UltraDisplay,
+        setter: Option<&'a ParamSetter<'a>>,
+    ) -> Self {
         Self {
             controls,
+            display,
             setter,
             owner: egui::Id::new(("ultra-mod-drag", std::ptr::from_ref(controls) as usize)),
         }
@@ -197,7 +289,7 @@ impl<'a> Routing<'a> {
         let message = if duplicate {
             format!(
                 "{} already modulates {}",
-                SOURCE_LABELS[source], TARGET_LABELS[target]
+                SOURCE_LABELS[source], crate::circuit_params::target_label(target)
             )
         } else if let Some((row, route)) =
             self.controls
@@ -209,16 +301,42 @@ impl<'a> Routing<'a> {
                 })
         {
             let (legacy, extended) = ModRoute::target_values(target);
-        let spectral=if target>=crate::ultra_params::SPECTRAL_TARGET_START {(target-crate::ultra_params::SPECTRAL_TARGET_START+1)as i32}else{0};if route.spectral_target.value()!=spectral{set(setter,&route.spectral_target,spectral);}
+            let sine = crate::ultra_params::fm_sine_target_value(target);
+            if sine != 0 {
+                set(setter, &route.fm_sine_target, sine);
+            }
+            let wet = crate::ultra_params::filter_wet_target_value(target);
+            if wet != 0 {
+                set(setter, &route.filter_wet_target, wet);
+            }
+            let pitch = crate::ultra_params::pitch_bend_target_value(target);
+            if pitch != 0 {
+                set(setter, &route.pitch_bend_target, pitch);
+            }
+            let ring_rate = crate::ultra_params::ring_rate_target_value(target);
+            if ring_rate != 0 {
+                set(setter, &route.ring_rate_target, ring_rate);
+            }
+            let spectral = crate::ultra_params::spectral_target_value(target);
+            if route.spectral_target.value() != spectral {
+                set(setter, &route.spectral_target, spectral);
+            }
+            let circuit = crate::circuit_params::target_value(target);
+            if route.circuit_target.value() != circuit {
+                set(setter, &route.circuit_target, circuit);
+            }
             if legacy != 0 {
                 set(setter, &route.target, legacy);
             } else {
                 set(setter, &route.extended_target, extended);
             }
-            set(setter, &route.amount, START_DEPTH);
+            let depth = initial_depth(source);
+            set(setter, &route.amount, depth);
             // Install the source last so the route only becomes active once configured.
-            let (legacy_source, extended_source) = ModRoute::source_values(source);
-            let motion=source.saturating_sub(34) as i32;
+            let (legacy_source, extended_source, motion, midi_pitch) = ModRoute::source_values(source);
+            if route.midi_pitch_source.value() != midi_pitch {
+                set(setter, &route.midi_pitch_source, midi_pitch);
+            }
             if route.motion_source.value()!=motion {set(setter, &route.motion_source, motion);}
             if route.extended_source.value() != extended_source {
                 set(setter, &route.extended_source, extended_source);
@@ -233,10 +351,11 @@ impl<'a> Routing<'a> {
                 expires: now + 10.,
             });
             format!(
-                "{} → {} · Row {:02} · +100%",
+                "{} → {} · Row {:02} · {:+.0}%",
                 SOURCE_LABELS[source],
-                TARGET_LABELS[target],
+                crate::circuit_params::target_label(target),
                 row + 1,
+                depth * 100.,
             )
         } else {
             "No empty row. Clear a row in Modulation.".to_owned()

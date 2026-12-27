@@ -8,6 +8,11 @@ use nih_plug::prelude::NoteEvent;
 
 pub const SOURCE_COUNT: usize = 10;
 
+/// A modulator must stay below Nyquist even when the host runs below 40 kHz.
+pub(crate) fn max_modulator_hz(sr: f32) -> f32 {
+    (sr * 0.5 * (1. - f32::EPSILON)).min(crate::ultra_params::MODULATOR_MAX_HZ)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct EnvelopeConfig {
     pub attack: f32,
@@ -48,6 +53,15 @@ impl Default for LfoConfig {
         }
     }
 }
+/// Both input pitch and MIDI tracking use the same normalized note scale.
+pub(crate) fn pitch_value(hz: f32) -> f32 {
+    if hz > 0.0 && hz.is_finite() {
+        ((69.0 + 12.0 * (hz / 440.0).log2()) / 127.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 fn finite(v: f32, fallback: f32, min: f32, max: f32) -> f32 {
     if v.is_finite() {
         v.clamp(min, max)
@@ -142,11 +156,26 @@ impl Envelope {
         self.value
     }
 }
+pub(crate) const HOLD_STEPS: usize = 8;
+
+pub(crate) fn waveform(shape: u8, phase: f64, held: f32) -> f32 {
+    match shape {
+        1 => (1.0 - 4.0 * (phase - 0.5).abs()) as f32,
+        2 => (2.0 * phase - 1.0) as f32,
+        3 => if phase < 0.5 { 1.0 } else { -1.0 },
+        4 => held,
+        _ => (phase * std::f64::consts::TAU).sin() as f32,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Lfo {
     phase: f64,
     random: u32,
     held: f32,
+    history: [f32; HOLD_STEPS],
+    last_phase: f32,
+    hz: f32,
 }
 impl Lfo {
     fn new(seed: u32) -> Self {
@@ -154,6 +183,9 @@ impl Lfo {
             phase: 0.0,
             random: seed,
             held: 0.0,
+            history: [0.; HOLD_STEPS],
+            last_phase: 0.,
+            hz: 0.,
         }
     }
     fn randomize(&mut self) {
@@ -167,25 +199,19 @@ impl Lfo {
             self.phase = (f64::from(c.start_phase) / 360.).fract();
             self.randomize();
         }
-        let value = match c.shape {
-            1 => (1.0 - 4.0 * (self.phase - 0.5).abs()) as f32,
-            2 => (2.0 * self.phase - 1.0) as f32,
-            3 => {
-                if self.phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
-            4 => self.held,
-            _ => (self.phase * std::f64::consts::TAU).sin() as f32,
-        };
+        self.last_phase = self.phase as f32;
+        let value = waveform(c.shape, self.phase, self.held);
+        if c.shape == 4 && value != self.history[HOLD_STEPS - 1] {
+            self.history.rotate_left(1);
+            self.history[HOLD_STEPS - 1] = value;
+        }
         let hz = if c.sync {
             finite(tempo, 120.0, 1.0, 1000.0) / 60.0 / finite(c.beats, 1.0, 1.0 / 64.0, 128.0)
         } else {
-            finite(c.hz, 1.0, 0.001, 100.0)
+            finite(c.hz, 1.0, 0.001, crate::ultra_params::MODULATOR_MAX_HZ)
         };
-        self.phase += f64::from(hz / sr);
+        self.hz = hz.min(max_modulator_hz(sr));
+        self.phase += f64::from(self.hz / sr);
         if self.phase >= 1.0 {
             self.phase = self.phase.fract();
             self.randomize();
@@ -325,7 +351,7 @@ impl PitchTracker {
         } else {
             detected
         };
-        self.controller_value = ((69.0 + 12.0 * (self.hz / 440.0).log2()) / 127.0).clamp(0.0, 1.0);
+        self.controller_value = pitch_value(self.hz);
     }
     fn miss(&mut self) {
         self.silent_hops += 1;
@@ -478,6 +504,10 @@ impl Modulator {
         values[9] = self.pitch_value;
         values
     }
+    pub(crate) fn lfo_display(&self, index: usize) -> (f32, f32, &[f32; HOLD_STEPS]) {
+        let lfo = &self.lfos[index];
+        (lfo.last_phase, lfo.hz, &lfo.history)
+    }
     pub fn pitch_hz(&self) -> f32 {
         self.pitch.hz
     }
@@ -527,6 +557,21 @@ mod tests {
         }
         result
     }
+    #[test]
+    fn lfo_graph_tracks_the_emitted_phase_and_recent_hold_steps() {
+        let mut lfo = Lfo::new(42);
+        let mut cfg = LfoConfig { retrigger: true, start_phase: 90., ..LfoConfig::default() };
+        let sample = lfo.frame(cfg, 48000., 120., true);
+        assert_eq!(lfo.last_phase, 0.25);
+        assert_eq!(sample, 1.);
+        cfg.shape = 4;
+        let first = lfo.frame(cfg, 48000., 120., true);
+        let next = lfo.frame(cfg, 48000., 120., true);
+        assert_eq!(lfo.history[HOLD_STEPS - 2..], [first, next]);
+        assert_eq!(lfo.frame(cfg, 48000., 120., false), next);
+        assert_eq!(lfo.history[HOLD_STEPS - 2..], [first, next]);
+    }
+
     #[test]
     fn start_phase_is_applied_on_retrigger_only() {
         let mut cfg = LfoConfig::default();
